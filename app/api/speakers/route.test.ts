@@ -1,11 +1,10 @@
+import { eq } from 'drizzle-orm'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-process.env.MONGO_CONNECTION_STRING =
-  process.env.MONGO_CONNECTION_STRING || 'mongodb://localhost:27017/test'
-process.env.BETTER_AUTH_SECRET =
-  process.env.BETTER_AUTH_SECRET || 'test-secret-at-least-32-characters-long!'
-process.env.BETTER_AUTH_URL =
-  process.env.BETTER_AUTH_URL || 'http://localhost:3000/api/auth'
+import { NextRequest } from 'next/server'
+import { db } from '@/lib/db'
+import { speakers } from '@/lib/db/schema'
+import { auth } from '@/lib/auth'
+import { GET } from './route'
 
 vi.mock('@/lib/auth', () => ({
   auth: {
@@ -14,11 +13,6 @@ vi.mock('@/lib/auth', () => ({
     },
   },
 }))
-
-import { NextRequest } from 'next/server'
-import { GET } from './route'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { auth } from '@/lib/auth'
 
 describe('/api/speakers', () => {
   let mockGetSession: any
@@ -32,9 +26,7 @@ describe('/api/speakers', () => {
       vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }),
     )
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).deleteMany({})
+    await db.delete(speakers)
   })
 
   it('returns 401 when unauthenticated', async () => {
@@ -59,12 +51,11 @@ describe('/api/speakers', () => {
     expect(data).toHaveLength(1)
     expect(data[0].name).toBe('Default')
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const stored = await db
-      .collection(mongoDBConfig.collections.speakers)
-      .findOne({ parentId: 'owner-user' })
-    expect(stored).not.toBeNull()
+    const [stored] = await db
+      .select()
+      .from(speakers)
+      .where(eq(speakers.parentId, 'owner-user'))
+    expect(stored).toBeDefined()
   })
 
   it('returns existing, non-archived speakers the user owns or is a villager of', async () => {
@@ -72,13 +63,15 @@ describe('/api/speakers', () => {
       user: { id: 'owner-user', email: 'owner@example.com' },
     })
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertMany([
+    await db.insert(speakers).values([
       { name: 'Active Speaker', parentId: 'owner-user', isArchived: false },
       { name: 'Archived Speaker', parentId: 'owner-user', isArchived: true },
       { name: 'Someone Elses', parentId: 'other-user' },
-      { name: 'Villager Speaker', villagerIds: ['owner-user'] },
+      {
+        name: 'Villager Speaker',
+        parentId: 'other-user',
+        villagerIds: ['owner-user'],
+      },
     ])
 
     const req = new NextRequest('http://localhost/api/speakers')

@@ -1,14 +1,10 @@
+import { eq } from 'drizzle-orm'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-
-// Set env vars BEFORE any imports
-process.env.MONGO_CONNECTION_STRING =
-  process.env.MONGO_CONNECTION_STRING || 'mongodb://localhost:27017/test'
-process.env.BETTER_AUTH_SECRET =
-  process.env.BETTER_AUTH_SECRET || 'test-secret-at-least-32-characters-long!'
-process.env.BETTER_AUTH_URL =
-  process.env.BETTER_AUTH_URL || 'http://localhost:3000/api/auth'
-// NODE_ENV is set to 'test' by Vitest automatically; it's also readonly
-// per Next.js's type declarations, so it can't be assigned here.
+import { NextRequest } from 'next/server'
+import { db } from '@/lib/db'
+import { speakers, phrases, newId } from '@/lib/db/schema'
+import { auth } from '@/lib/auth'
+import { GET, POST, PUT, DELETE } from './route'
 
 vi.mock('@/lib/auth', () => ({
   auth: {
@@ -18,24 +14,13 @@ vi.mock('@/lib/auth', () => ({
   },
 }))
 
-import { NextRequest } from 'next/server'
-import { GET, POST, PUT, DELETE } from './route'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { ObjectId } from 'mongodb'
-
-import { auth } from '@/lib/auth'
-
 describe('POST /api/aac/phrase', () => {
   let mockGetSession: any
-  let client: any
 
   beforeEach(async () => {
     mockGetSession = vi.mocked(auth.api.getSession)
     mockGetSession.mockResolvedValue({ user: { id: 'user123' } })
-    client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).deleteMany({})
-    await db.collection('aacPhrases').deleteMany({})
+    await db.delete(speakers)
   })
 
   afterEach(() => {
@@ -43,9 +28,8 @@ describe('POST /api/aac/phrase', () => {
   })
 
   it('creates phrase with 201 status', async () => {
-    const speakerId = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Speaker',
       parentId: 'user123',
@@ -54,7 +38,7 @@ describe('POST /api/aac/phrase', () => {
     const req = new NextRequest('http://localhost/api/aac/phrase', {
       method: 'POST',
       body: JSON.stringify({
-        speakerId: speakerId.toString(),
+        speakerId,
         text: 'Hello',
         category: 'greetings',
       }),
@@ -67,9 +51,8 @@ describe('POST /api/aac/phrase', () => {
   })
 
   it('sets createdAt, updatedAt, lastUpdatedBy server-side', async () => {
-    const speakerId = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Speaker',
       parentId: 'user123',
@@ -78,17 +61,17 @@ describe('POST /api/aac/phrase', () => {
     const req = new NextRequest('http://localhost/api/aac/phrase', {
       method: 'POST',
       body: JSON.stringify({
-        speakerId: speakerId.toString(),
+        speakerId,
         text: 'Test',
       }),
     })
 
     const res = await POST(req)
     const data = await res.json()
-    const phrasesCollection = db.collection('aacPhrases')
-    const inserted = await phrasesCollection.findOne({
-      _id: new ObjectId(data.insertedId),
-    })
+    const [inserted] = await db
+      .select()
+      .from(phrases)
+      .where(eq(phrases._id, data.insertedId))
 
     expect(inserted).toHaveProperty('createdAt')
     expect(inserted).toHaveProperty('updatedAt')
@@ -96,9 +79,8 @@ describe('POST /api/aac/phrase', () => {
   })
 
   it('returns 400 on validation error', async () => {
-    const speakerId = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Speaker',
       parentId: 'user123',
@@ -107,7 +89,7 @@ describe('POST /api/aac/phrase', () => {
     const req = new NextRequest('http://localhost/api/aac/phrase', {
       method: 'POST',
       body: JSON.stringify({
-        speakerId: speakerId.toString(),
+        speakerId,
         text: '',
       }),
     })
@@ -118,7 +100,7 @@ describe('POST /api/aac/phrase', () => {
 
   it('returns 401 when not authenticated', async () => {
     mockGetSession.mockResolvedValue(null)
-    const speakerId = new ObjectId().toString()
+    const speakerId = newId()
 
     const req = new NextRequest('http://localhost/api/aac/phrase', {
       method: 'POST',
@@ -133,9 +115,8 @@ describe('POST /api/aac/phrase', () => {
   })
 
   it('returns 403 when user is not parent of speaker', async () => {
-    const speakerId = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Speaker',
       parentId: 'different-user',
@@ -144,7 +125,7 @@ describe('POST /api/aac/phrase', () => {
     const req = new NextRequest('http://localhost/api/aac/phrase', {
       method: 'POST',
       body: JSON.stringify({
-        speakerId: speakerId.toString(),
+        speakerId,
         text: 'Hello',
       }),
     })
@@ -154,7 +135,7 @@ describe('POST /api/aac/phrase', () => {
   })
 
   it('returns 404 when speaker not found', async () => {
-    const speakerId = new ObjectId().toString()
+    const speakerId = newId()
 
     const req = new NextRequest('http://localhost/api/aac/phrase', {
       method: 'POST',
@@ -171,15 +152,11 @@ describe('POST /api/aac/phrase', () => {
 
 describe('PUT /api/aac/phrase', () => {
   let mockGetSession: any
-  let client: any
 
   beforeEach(async () => {
     mockGetSession = vi.mocked(auth.api.getSession)
     mockGetSession.mockResolvedValue({ user: { id: 'user123' } })
-    client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).deleteMany({})
-    await db.collection('aacPhrases').deleteMany({})
+    await db.delete(speakers)
   })
 
   afterEach(() => {
@@ -187,28 +164,27 @@ describe('PUT /api/aac/phrase', () => {
   })
 
   it('updates phrase with 200 status', async () => {
-    const speakerId = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Speaker',
       parentId: 'user123',
     })
 
-    const phraseId = new ObjectId()
-    await db.collection('aacPhrases').insertOne({
+    const phraseId = newId()
+    await db.insert(phrases).values({
       _id: phraseId,
-      speakerId: speakerId.toString(),
+      speakerId,
       text: 'Original',
       createdAt: new Date(),
       updatedAt: new Date(),
     })
 
-    const url = `http://localhost/api/aac/phrase?id=${phraseId.toString()}`
+    const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, {
       method: 'PUT',
       body: JSON.stringify({
-        speakerId: speakerId.toString(),
+        speakerId,
         text: 'Updated',
       }),
     })
@@ -220,19 +196,18 @@ describe('PUT /api/aac/phrase', () => {
   })
 
   it('IDOR prevention: returns 403 when phrase belongs to different speaker', async () => {
-    const speaker1 = new ObjectId()
-    const speaker2 = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
+    const speaker1 = newId()
+    const speaker2 = newId()
 
-    await db.collection(mongoDBConfig.collections.speakers).insertMany([
+    await db.insert(speakers).values([
       { _id: speaker1, name: 'Speaker1', parentId: 'user123' },
       { _id: speaker2, name: 'Speaker2', parentId: 'user456' },
     ])
 
-    const phraseId = new ObjectId()
-    await db.collection('aacPhrases').insertOne({
+    const phraseId = newId()
+    await db.insert(phrases).values({
       _id: phraseId,
-      speakerId: speaker1.toString(),
+      speakerId: speaker1,
       text: 'Speaker1 phrase',
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -240,11 +215,11 @@ describe('PUT /api/aac/phrase', () => {
 
     mockGetSession.mockResolvedValue({ user: { id: 'user123' } })
 
-    const url = `http://localhost/api/aac/phrase?id=${phraseId.toString()}`
+    const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, {
       method: 'PUT',
       body: JSON.stringify({
-        speakerId: speaker2.toString(),
+        speakerId: speaker2,
         text: 'Updated',
       }),
     })
@@ -254,20 +229,19 @@ describe('PUT /api/aac/phrase', () => {
   })
 
   it('returns 404 when phrase not found', async () => {
-    const speakerId = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Speaker',
       parentId: 'user123',
     })
 
-    const phraseId = new ObjectId().toString()
+    const phraseId = newId()
     const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, {
       method: 'PUT',
       body: JSON.stringify({
-        speakerId: speakerId.toString(),
+        speakerId,
         text: 'Hello',
       }),
     })
@@ -280,7 +254,7 @@ describe('PUT /api/aac/phrase', () => {
     const req = new NextRequest('http://localhost/api/aac/phrase', {
       method: 'PUT',
       body: JSON.stringify({
-        speakerId: new ObjectId().toString(),
+        speakerId: newId(),
         text: 'Hello',
       }),
     })
@@ -294,7 +268,7 @@ describe('PUT /api/aac/phrase', () => {
     const req = new NextRequest(url, {
       method: 'PUT',
       body: JSON.stringify({
-        speakerId: new ObjectId().toString(),
+        speakerId: newId(),
         text: 'Hello',
       }),
     })
@@ -306,15 +280,11 @@ describe('PUT /api/aac/phrase', () => {
 
 describe('DELETE /api/aac/phrase', () => {
   let mockGetSession: any
-  let client: any
 
   beforeEach(async () => {
     mockGetSession = vi.mocked(auth.api.getSession)
     mockGetSession.mockResolvedValue({ user: { id: 'user123' } })
-    client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).deleteMany({})
-    await db.collection('aacPhrases').deleteMany({})
+    await db.delete(speakers)
   })
 
   afterEach(() => {
@@ -322,24 +292,23 @@ describe('DELETE /api/aac/phrase', () => {
   })
 
   it('deletes phrase with 200 status', async () => {
-    const speakerId = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Speaker',
       parentId: 'user123',
     })
 
-    const phraseId = new ObjectId()
-    await db.collection('aacPhrases').insertOne({
+    const phraseId = newId()
+    await db.insert(phrases).values({
       _id: phraseId,
-      speakerId: speakerId.toString(),
+      speakerId,
       text: 'To delete',
       createdAt: new Date(),
       updatedAt: new Date(),
     })
 
-    const url = `http://localhost/api/aac/phrase?id=${phraseId.toString()}`
+    const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, {
       method: 'DELETE',
     })
@@ -352,7 +321,7 @@ describe('DELETE /api/aac/phrase', () => {
   })
 
   it('returns 404 when phrase not found (before auth check)', async () => {
-    const phraseId = new ObjectId().toString()
+    const phraseId = newId()
     const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, {
       method: 'DELETE',
@@ -363,24 +332,23 @@ describe('DELETE /api/aac/phrase', () => {
   })
 
   it('returns 403 when user not authorized', async () => {
-    const speakerId = new ObjectId()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Speaker',
       parentId: 'different-user',
     })
 
-    const phraseId = new ObjectId()
-    await db.collection('aacPhrases').insertOne({
+    const phraseId = newId()
+    await db.insert(phrases).values({
       _id: phraseId,
-      speakerId: speakerId.toString(),
+      speakerId,
       text: 'To delete',
       createdAt: new Date(),
       updatedAt: new Date(),
     })
 
-    const url = `http://localhost/api/aac/phrase?id=${phraseId.toString()}`
+    const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, {
       method: 'DELETE',
     })
@@ -392,14 +360,11 @@ describe('DELETE /api/aac/phrase', () => {
 
 describe('GET /api/aac/phrase', () => {
   let mockGetSession: any
-  let client: any
 
   beforeEach(async () => {
     mockGetSession = vi.mocked(auth.api.getSession)
     mockGetSession.mockResolvedValue({ user: { id: 'user123' } })
-    client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection('aacPhrases').deleteMany({})
+    await db.delete(speakers)
   })
 
   afterEach(() => {
@@ -407,27 +372,32 @@ describe('GET /api/aac/phrase', () => {
   })
 
   it('retrieves phrase by ID', async () => {
-    const db = client.db(mongoDBConfig.dbName)
-    const phraseId = new ObjectId()
-    await db.collection('aacPhrases').insertOne({
+    const phraseId = newId()
+    const speakerId = newId()
+    await db
+      .insert(speakers)
+      .values({ _id: speakerId, name: 'Speaker', parentId: 'user123' })
+    await db.insert(phrases).values({
       _id: phraseId,
-      speakerId: 'speaker123',
+      speakerId,
       text: 'Hello',
       createdAt: new Date(),
       updatedAt: new Date(),
     })
 
-    const url = `http://localhost/api/aac/phrase?id=${phraseId.toString()}`
+    const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, { method: 'GET' })
 
     const res = await GET(req)
     expect(res.status).toBe(200)
     const data = await res.json()
     expect(data.text).toBe('Hello')
+    mockGetSession.mockResolvedValue({ user: { id: 'other-user' } })
+    expect((await GET(req)).status).toBe(404)
   })
 
   it('returns 404 when phrase not found', async () => {
-    const phraseId = new ObjectId().toString()
+    const phraseId = newId()
     const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, { method: 'GET' })
 
@@ -454,7 +424,7 @@ describe('GET /api/aac/phrase', () => {
 
   it('returns 401 when not authenticated', async () => {
     mockGetSession.mockResolvedValue(null)
-    const phraseId = new ObjectId().toString()
+    const phraseId = newId()
     const url = `http://localhost/api/aac/phrase?id=${phraseId}`
     const req = new NextRequest(url, { method: 'GET' })
 

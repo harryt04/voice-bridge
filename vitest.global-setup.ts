@@ -1,25 +1,27 @@
-import { MongoMemoryServer } from 'mongodb-memory-server'
+import { PGlite } from '@electric-sql/pglite'
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
+import { drizzle } from 'drizzle-orm/pglite'
+import { migrate } from 'drizzle-orm/pglite/migrator'
 
-let mongoServer: MongoMemoryServer
+import type { TestProject } from 'vitest/node'
 
-export async function setup() {
-  // Set env vars first before any module loads
-  process.env.BETTER_AUTH_SECRET =
-    process.env.BETTER_AUTH_SECRET || 'test-secret-at-least-32-characters-long!'
-  process.env.BETTER_AUTH_URL =
-    process.env.BETTER_AUTH_URL || 'http://localhost:3000/api/auth'
-  // NODE_ENV is set to 'test' by Vitest automatically; it's also readonly
-  // per Next.js's type declarations, so it can't be assigned here.
-
-  mongoServer = await MongoMemoryServer.create()
-  const mongoUri = mongoServer.getUri()
-  process.env.MONGO_CONNECTION_STRING = mongoUri
-  console.log(`MongoDB Memory Server started: ${mongoUri}`)
+declare module 'vitest' {
+  interface ProvidedContext {
+    testDatabaseUrl: string
+  }
 }
 
-export async function teardown() {
-  if (mongoServer) {
-    await mongoServer.stop()
-    console.log('MongoDB Memory Server stopped')
+export async function setup(project: TestProject) {
+  const db = new PGlite()
+  await migrate(drizzle(db), { migrationsFolder: './drizzle' })
+  const server = new PGLiteSocketServer({ db, port: 0, maxConnections: 10 })
+  await server.start()
+  project.provide(
+    'testDatabaseUrl',
+    `postgres://postgres@${server.getServerConn()}/postgres`,
+  )
+  return async () => {
+    await server.stop()
+    await db.close()
   }
 }

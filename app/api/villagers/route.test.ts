@@ -1,11 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-process.env.MONGO_CONNECTION_STRING =
-  process.env.MONGO_CONNECTION_STRING || 'mongodb://localhost:27017/test'
-process.env.BETTER_AUTH_SECRET =
-  process.env.BETTER_AUTH_SECRET || 'test-secret-at-least-32-characters-long!'
-process.env.BETTER_AUTH_URL =
-  process.env.BETTER_AUTH_URL || 'http://localhost:3000/api/auth'
+import { NextRequest } from 'next/server'
+import { db } from '@/lib/db'
+import { speakers, cards, newId } from '@/lib/db/schema'
+import { auth } from '@/lib/auth'
+import { GET } from './route'
 
 vi.mock('@/lib/auth', () => ({
   auth: {
@@ -15,12 +13,6 @@ vi.mock('@/lib/auth', () => ({
   },
 }))
 
-import { NextRequest } from 'next/server'
-import { ObjectId } from 'mongodb'
-import { GET } from './route'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { auth } from '@/lib/auth'
-
 describe('/api/villagers', () => {
   let mockGetSession: any
 
@@ -28,17 +20,12 @@ describe('/api/villagers', () => {
     mockGetSession = vi.mocked(auth.api.getSession)
     mockGetSession.mockReset()
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.villagers).deleteMany({})
-    await db.collection(mongoDBConfig.collections.speakers).deleteMany({})
+    await db.delete(speakers)
   })
 
   async function insertSpeaker(overrides: Record<string, any> = {}) {
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakerId = new ObjectId()
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Test Speaker',
       parentId: 'owner-user',
@@ -62,15 +49,13 @@ describe('/api/villagers', () => {
     const speakerId = await insertSpeaker()
     const otherSpeakerId = await insertSpeaker({ parentId: 'other-user' })
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.villagers).insertMany([
-      { name: 'Grandma', speakerId: speakerId.toString() },
-      { name: 'Uncle Bob', speakerId: otherSpeakerId.toString() },
+    await db.insert(cards).values([
+      { kind: 'villagers', name: 'Grandma', speakerId },
+      { kind: 'villagers', name: 'Uncle Bob', speakerId: otherSpeakerId },
     ])
 
     const req = new NextRequest(
-      `http://localhost/api/villagers?speakerId=${speakerId.toString()}`,
+      `http://localhost/api/villagers?speakerId=${speakerId}`,
     )
     const res = await GET(req)
     const data = await res.json()
@@ -85,7 +70,7 @@ describe('/api/villagers', () => {
     const speakerId = await insertSpeaker()
 
     const req = new NextRequest(
-      `http://localhost/api/villagers?speakerId=${speakerId.toString()}`,
+      `http://localhost/api/villagers?speakerId=${speakerId}`,
     )
     const res = await GET(req)
 

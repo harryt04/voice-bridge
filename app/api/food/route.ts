@@ -1,15 +1,14 @@
-import { mongoDBConfig } from '@/lib/mongo-client'
-import { handleDatabaseOperation } from '@/lib/mongo-utils'
 import { NextRequest } from 'next/server'
+import { handleDatabaseOperation } from '@/lib/cards'
 
 export async function GET(req: NextRequest) {
-  return handleDatabaseOperation(req, mongoDBConfig.collections.foods, 'GET')
+  return handleDatabaseOperation(req, 'foods', 'GET')
 }
 
 export async function POST(req: NextRequest) {
-  return handleDatabaseOperation(req, mongoDBConfig.collections.foods, 'POST')
+  return handleDatabaseOperation(req, 'foods', 'POST')
 }
 
 export async function DELETE(req: NextRequest) {
-  return handleDatabaseOperation(req, mongoDBConfig.collections.foods, 'DELETE')
+  return handleDatabaseOperation(req, 'foods', 'DELETE')
 }

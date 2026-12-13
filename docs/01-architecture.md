@@ -8,7 +8,7 @@ VoiceBridge operates with three primary user roles:
 
 - **Speaker**: Individual with autism using the communication tools. Owns all resources (activities, food, places, vocabulary words, etc.). Can be controlled/managed by parent.
 - **Parent**: Caregiver who creates and owns a Speaker. Has full CRUD access to Speaker's resources.
-- **Villager**: Read-only user with access to a Speaker's resources. Granted explicit access by Parent.
+- **Villager**: Collaborator with access to a Speaker's resources. Granted explicit access by Parent.
 
 ### Resource Scoping
 
@@ -17,7 +17,7 @@ Every resource in the system belongs to exactly one Speaker via `speakerId` fiel
 - foods (foods)
 - places (places)
 - vocabulary words (vocabWords)
-- villagers (read-only access grants)
+- villagers (people cards)
 
 No resource exists outside a Speaker scope.
 
@@ -29,25 +29,24 @@ Root layout (`app/layout.tsx`) establishes provider nesting from outermost to in
 
 ```
 SessionProvider
-└── PostHogProvider
-    └── ThemeProvider
-        └── SidebarProvider
-            └── VBQueryClient (= QueryClientProvider + SpeakerProvider)
-                ├── QueryClientProvider (TanStack React Query)
-                └── SpeakerProvider (React Context)
+└── ThemeProvider
+    └── SidebarProvider
+        └── VBQueryClient
+            ├── QueryClientProvider
+            └── SpeakerProvider
 ```
 
 ### Provider Responsibilities
 
 - **SessionProvider**: Authentication (better-auth)
-- **PostHogProvider**: Analytics tracking
+- The root layout loads Vercel Web Analytics and Speed Insights.
 - **ThemeProvider**: Dark/light mode theme switching
 - **SidebarProvider**: Sidebar UI state (open/closed)
 - **VBQueryClient**: Wraps both:
   - **QueryClientProvider**: Server state caching (React Query)
   - **SpeakerProvider**: Global Speaker selection (context)
 
-### VBQueryClient (lib/mongo-utils.ts)
+### VBQueryClient (hooks/use-query-client.tsx)
 
 Mounts in root layout, initializes:
 1. `QueryClient` singleton for React Query
@@ -145,43 +144,7 @@ useEffect(() => {
 
 ## 5. Database
 
-### Connection
-
-- Driver: Direct MongoDB driver (no ORM)
-- Singleton pattern: `getMongoClient()` reuses connection across requests (lib/mongo-client.ts)
-- Connection string: `process.env.MONGO_CONNECTION_STRING`
-
-### Database Name
-
-```
-voicebridge-${NODE_ENV}
-```
-
-Examples:
-- Development: `voicebridge-development`
-- Production: `voicebridge-production`
-
-### Collections
-
-| Collection  | Purpose                                     | Key Fields      |
-| ----------- | ------------------------------------------- | --------------- |
-| speakers    | Speaker profiles                            | `_id`, `parentId`, `villagerIds`, `name` |
-| activities  | Daily activities (scoped to speaker)        | `_id`, `speakerId`, `name`, ... |
-| foods       | Food/drink preferences (scoped)             | `_id`, `speakerId`, `name`, ... |
-| places      | Locations (scoped)                          | `_id`, `speakerId`, `name`, ... |
-| villagers   | Read-only access grants (scoped)            | `_id`, `speakerId`, `userId`, ... |
-| vocabWords  | Vocabulary words (scoped)                   | `_id`, `speakerId`, `word`, ... |
-| aacPhrases  | Custom AAC phrases (scoped to speaker)      | `_id`, `speakerId`, `text`, `category`, ... |
-| aacUserPreferences | AAC user settings (one per speaker)  | `_id`, `speakerId`, `voiceName`, `speechRate`, ... |
-
-### CRUD Utilities
-
-**lib/mongo-utils.ts** provides centralized functions:
-
-- `handleDatabaseOperation(req, collectionName, operation)`: Handles GET/POST/DELETE for singular endpoints
-- `fetchDataFromCollection(req, collectionName)`: Fetches filtered list (supports `?speakerId=` query param)
-
----
+[Drizzle and postgres.js](07-database.md) use `DATABASE_URL`. The card handlers in `lib/cards.ts` scope each query by card kind and enforce speaker access. The speaker and AAC routes use the same database.
 
 ## 6. GenericItemsPage Pattern vs Places Pattern
 
@@ -242,20 +205,13 @@ If Places page evolves, consider extracting common patterns into `GenericItemsPa
 Each Speaker has isolated data. No cross-speaker resource sharing exists (by design).
 
 ### Parent-Centric Ownership
-Parent creates Speaker and owns all initial resources. Villagers cannot create; only view.
+Parent creates Speaker and owns all initial resources. Villagers can edit cards and profiles. Only parents can edit AAC data.
 
 ### Synchronous CRUD
 All CRUD operations are synchronous fetch calls. No real-time sync (WebSocket) implemented.
 
 ### No Global Error Boundary
 Error handling is per-page/component with `catch(err)` and state-driven UI. No app-wide error fallback.
-
-### Authorization Gaps (Known Issues)
-- `speakerAuthCheck()` exists but not consistently applied across all endpoints
-- Some list endpoints may lack villager access verification
-- Audit: Review all `/api/{plural}` routes for authorization coverage
-
----
 
 ## 8. AAC (Augmentative and Alternative Communication) Architecture
 
@@ -305,7 +261,7 @@ interface AacSymbol {
 - Mutations: `POST /api/aac/preferences` (caregiver-only)
 - Distributed to pages via `AacPreferencesContext`
 
-**Collections Involved:**
+**Tables:**
 - `aacPhrases`: Custom phrases created by caregiver
 - `aacUserPreferences`: Settings (voice, rate, pitch, etc.)
 

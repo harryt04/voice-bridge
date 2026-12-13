@@ -1,6 +1,9 @@
-import { auth } from '@/lib/auth'
 import { NextRequest, NextResponse } from 'next/server'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
+import { and, eq, sql } from 'drizzle-orm'
+import { auth } from '@/lib/auth'
+import { db } from '@/lib/db'
+import { speakers } from '@/lib/db/schema'
+import { speakerAccess } from '@/lib/speakers'
 
 export async function GET(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers })
@@ -22,39 +25,23 @@ export async function GET(req: NextRequest) {
       })
     }
 
-    // Connect to MongoDB
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakersCollection = db.collection(mongoDBConfig.collections.speakers)
-
-    // Query the "speakers" collection for documents created by the user
-    const speakers = await speakersCollection
-      .find({
-        $and: [
-          {
-            $or: [
-              { parentId: session.user.id }, // Condition to match parentId
-              { villagerIds: session.user.id }, // Condition to match user.id in villagerIds array
-            ],
-          },
-          { isArchived: { $ne: true } }, // Ensure isArchived is not true
-        ],
-      })
-      .toArray()
-
-    if (speakers.length === 0) {
-      const newSpeaker = {
-        name: 'Default',
-        parentId: session.user.id,
-      }
-      speakers.push(newSpeaker as any)
-      speakersCollection.insertOne(newSpeaker)
-    }
-
-    // Return the speakers as JSON
-    return NextResponse.json(speakers, { status: 200 })
-  } catch (error) {
-    console.error('Error:', error)
+    const userId = session.user.id
+    const visible = await db.transaction(async (tx) => {
+      // Serialize first visits so concurrent requests create only one default.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${userId}))`)
+      const rows = await tx
+        .select()
+        .from(speakers)
+        .where(and(speakerAccess(userId), eq(speakers.isArchived, false)))
+        .orderBy(speakers.createdAt)
+      if (rows.length) return rows
+      return tx
+        .insert(speakers)
+        .values({ name: 'Default', parentId: userId })
+        .returning()
+    })
+    return NextResponse.json(visible)
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },

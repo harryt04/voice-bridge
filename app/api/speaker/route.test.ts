@@ -1,11 +1,10 @@
+import { eq } from 'drizzle-orm'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-process.env.MONGO_CONNECTION_STRING =
-  process.env.MONGO_CONNECTION_STRING || 'mongodb://localhost:27017/test'
-process.env.BETTER_AUTH_SECRET =
-  process.env.BETTER_AUTH_SECRET || 'test-secret-at-least-32-characters-long!'
-process.env.BETTER_AUTH_URL =
-  process.env.BETTER_AUTH_URL || 'http://localhost:3000/api/auth'
+import { NextRequest } from 'next/server'
+import { db } from '@/lib/db'
+import { speakers, newId } from '@/lib/db/schema'
+import { auth } from '@/lib/auth'
+import { GET, POST, DELETE } from './route'
 
 vi.mock('@/lib/auth', () => ({
   auth: {
@@ -15,12 +14,6 @@ vi.mock('@/lib/auth', () => ({
   },
 }))
 
-import { NextRequest } from 'next/server'
-import { ObjectId } from 'mongodb'
-import { GET, POST, DELETE } from './route'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { auth } from '@/lib/auth'
-
 describe('/api/speaker', () => {
   let mockGetSession: any
 
@@ -28,16 +21,12 @@ describe('/api/speaker', () => {
     mockGetSession = vi.mocked(auth.api.getSession)
     mockGetSession.mockReset()
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).deleteMany({})
+    await db.delete(speakers)
   })
 
   async function insertSpeaker(overrides: Record<string, any> = {}) {
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakerId = new ObjectId()
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Test Speaker',
       parentId: 'owner-user',
@@ -50,9 +39,7 @@ describe('/api/speaker', () => {
   describe('GET', () => {
     it('returns 401 when unauthenticated', async () => {
       mockGetSession.mockResolvedValue(null)
-      const req = new NextRequest(
-        `http://localhost/api/speaker?id=${new ObjectId().toString()}`,
-      )
+      const req = new NextRequest(`http://localhost/api/speaker?id=${newId()}`)
 
       const res = await GET(req)
 
@@ -75,7 +62,7 @@ describe('/api/speaker', () => {
         villagerIds: [],
       })
       const req = new NextRequest(
-        `http://localhost/api/speaker?id=${speakerId.toString()}`,
+        `http://localhost/api/speaker?id=${speakerId}`,
       )
 
       const res = await GET(req)
@@ -92,7 +79,7 @@ describe('/api/speaker', () => {
         villagerIds: ['villager-user'],
       })
       const req = new NextRequest(
-        `http://localhost/api/speaker?id=${speakerId.toString()}`,
+        `http://localhost/api/speaker?id=${speakerId}`,
       )
 
       const res = await GET(req)
@@ -104,7 +91,7 @@ describe('/api/speaker', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'attacker' } })
       const speakerId = await insertSpeaker({ parentId: 'owner-user' })
       const req = new NextRequest(
-        `http://localhost/api/speaker?id=${speakerId.toString()}`,
+        `http://localhost/api/speaker?id=${speakerId}`,
       )
 
       const res = await GET(req)
@@ -132,7 +119,7 @@ describe('/api/speaker', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'owner-user' } })
       const speakerId = await insertSpeaker({ parentId: 'owner-user' })
       const req = new NextRequest(
-        `http://localhost/api/speaker?id=${speakerId.toString()}`,
+        `http://localhost/api/speaker?id=${speakerId}`,
         {
           method: 'POST',
           body: JSON.stringify({ name: 'Renamed Speaker' }),
@@ -150,7 +137,7 @@ describe('/api/speaker', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'attacker' } })
       const speakerId = await insertSpeaker({ parentId: 'owner-user' })
       const req = new NextRequest(
-        `http://localhost/api/speaker?id=${speakerId.toString()}`,
+        `http://localhost/api/speaker?id=${speakerId}`,
         {
           method: 'POST',
           body: JSON.stringify({ name: 'Hijacked Speaker' }),
@@ -160,11 +147,10 @@ describe('/api/speaker', () => {
       const res = await POST(req)
       expect(res.status).toBe(404)
 
-      const client = await getMongoClient()
-      const db = client.db(mongoDBConfig.dbName)
-      const speaker = await db
-        .collection(mongoDBConfig.collections.speakers)
-        .findOne({ _id: speakerId })
+      const [speaker] = await db
+        .select()
+        .from(speakers)
+        .where(eq(speakers._id, speakerId))
       expect(speaker?.name).toBe('Test Speaker')
     })
   })
@@ -173,7 +159,7 @@ describe('/api/speaker', () => {
     it('returns 404 when the speaker does not exist', async () => {
       mockGetSession.mockResolvedValue({ user: { id: 'owner-user' } })
       const req = new NextRequest(
-        `http://localhost/api/speaker?id=${new ObjectId().toString()}`,
+        `http://localhost/api/speaker?id=${newId()}`,
         { method: 'DELETE' },
       )
 
@@ -186,7 +172,7 @@ describe('/api/speaker', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'attacker' } })
       const speakerId = await insertSpeaker({ parentId: 'owner-user' })
       const req = new NextRequest(
-        `http://localhost/api/speaker?id=${speakerId.toString()}`,
+        `http://localhost/api/speaker?id=${speakerId}`,
         { method: 'DELETE' },
       )
 
@@ -194,19 +180,18 @@ describe('/api/speaker', () => {
 
       expect(res.status).toBe(404)
 
-      const client = await getMongoClient()
-      const db = client.db(mongoDBConfig.dbName)
-      const speaker = await db
-        .collection(mongoDBConfig.collections.speakers)
-        .findOne({ _id: speakerId })
-      expect(speaker).not.toBeNull()
+      const [speaker] = await db
+        .select()
+        .from(speakers)
+        .where(eq(speakers._id, speakerId))
+      expect(speaker).toBeDefined()
     })
 
     it('allows the parent to delete their own speaker', async () => {
       mockGetSession.mockResolvedValue({ user: { id: 'owner-user' } })
       const speakerId = await insertSpeaker({ parentId: 'owner-user' })
       const req = new NextRequest(
-        `http://localhost/api/speaker?id=${speakerId.toString()}`,
+        `http://localhost/api/speaker?id=${speakerId}`,
         { method: 'DELETE' },
       )
 

@@ -31,18 +31,18 @@ type SpeakerInput = {
 
 ```ts
 type Speaker = SpeakerInput & {
-  _id: string                    // MongoDB ObjectId as string
-  parentId: string               // Clerk userId of owner
-  villagerIds: string[]          // Array of Clerk userIds with read access
-  lastUpdatedBy?: string         // Clerk userId of last updater (runtime field)
+  _id: string                    // 24-character hexadecimal ID
+  parentId: string               // Better Auth userId of owner
+  villagerIds: string[]          // Array of Better Auth userIds with read access
+  lastUpdatedBy?: string         // Better Auth userId of last updater (runtime field)
   updatedAt?: Date | string      // Last update timestamp (runtime field)
   isArchived?: boolean           // Soft-delete flag; archived speakers excluded from GET /api/speakers list
 }
 ```
 
 **Notes:**
-- `parentId` is the primary owner (Clerk userId)
-- `villagerIds` contains read-only collaborators (Clerk userIds)
+- `parentId` is the primary owner (Better Auth userId)
+- `villagerIds` contains collaborators (Better Auth userIds)
 - Runtime fields (`lastUpdatedBy`, `updatedAt`, `isArchived`) added by API layer
 - GET `/api/speakers` filters out speakers where `isArchived === true`
 
@@ -68,16 +68,16 @@ type FoodInput = {
 
 ```ts
 type Food = FoodInput & {
-  _id: string                    // MongoDB ObjectId as string
-  userId: string                 // Clerk userId of creator
-  imageBase64?: string           // Base64-encoded JPEG stored directly in MongoDB
-  lastUpdatedBy?: string         // Clerk userId of last updater (runtime field)
+  _id: string                    // 24-character hexadecimal ID
+  userId: string                 // Better Auth userId of creator
+  imageBase64?: string           // Base64-encoded JPEG stored directly in Postgres
+  lastUpdatedBy?: string         // Better Auth userId of last updater (runtime field)
   updatedAt?: Date | string      // Last update timestamp (runtime field)
 }
 ```
 
 **Notes:**
-- `imageBase64` is a JPEG image encoded as base64 string, stored directly in MongoDB
+- `imageBase64` is a JPEG image encoded as base64 string, stored directly in Postgres
 - Either `imageUrl` or `imageBase64` may be present
 - Runtime fields added by API layer
 
@@ -105,9 +105,9 @@ type PlaceInput = {
 
 ```ts
 type Place = PlaceInput & {
-  _id: string                    // MongoDB ObjectId as string
-  userId: string                 // Clerk userId of creator
-  lastUpdatedBy?: string         // Clerk userId of last updater (runtime field)
+  _id: string                    // 24-character hexadecimal ID
+  userId: string                 // Better Auth userId of creator
+  lastUpdatedBy?: string         // Better Auth userId of last updater (runtime field)
   updatedAt?: Date | string      // Last update timestamp (runtime field)
 }
 ```
@@ -121,7 +121,7 @@ type Place = PlaceInput & {
 
 ## HST_APP_User Type
 
-Cross-app marketing/analytics type. Never stored in VoiceBridge MongoDB. Used only for external analytics registration via external API.
+Cross-app marketing/analytics type. Never stored in VoiceBridge Postgres. Used only for external analytics registration via external API.
 
 ### HST_Apps
 
@@ -169,7 +169,7 @@ type HST_APP_User = {
 
 ## Undocumented/Missing Types
 
-The following collections have no explicit TypeScript types. They are handled as generic items using `handleDatabaseOperation` and generic UI components.
+The following card kinds have no explicit TypeScript types. They are handled as generic items using `handleDatabaseOperation` and generic UI components.
 
 ### Activities
 
@@ -189,7 +189,7 @@ type Activity = {
 }
 ```
 
-**Collection:** `activities`
+**Card kind:** `activities`
 **Routes:** `/api/activity`, `/api/activities`
 
 ### Villagers
@@ -210,7 +210,7 @@ type Villager = {
 }
 ```
 
-**Collection:** `villagers`
+**Card kind:** `villagers`
 **Routes:** `/api/villager`, `/api/villagers`
 
 ### VocabWords
@@ -231,7 +231,7 @@ type VocabWord = {
 }
 ```
 
-**Collection:** `vocabWords`
+**Card kind:** `vocabWords`
 **Routes:** `/api/vocabWord`, `/api/vocabWords`
 
 **Note:** If strongly-typed behavior becomes necessary, follow the Food/Place pattern: create `models/activity.ts`, `models/villager.ts`, `models/vocabWord.ts` with explicit `*Input` and main types, then export from `models/index.ts`.
@@ -263,7 +263,7 @@ type AacPhraseInput = {
 
 ```ts
 type AacPhrase = AacPhraseInput & {
-  _id: string                    // MongoDB ObjectId as string
+  _id: string                    // 24-character hexadecimal ID
   createdAt: Date                // Creation timestamp (server-set)
   updatedAt: Date                // Last update timestamp (server-set)
   lastUpdatedBy: string          // better-auth user ID of last updater (server-set)
@@ -276,7 +276,7 @@ type AacPhrase = AacPhraseInput & {
 - Caregiver-only mutations: POST (create), PUT (update), DELETE (delete)
 - Parent or Villager can read via GET
 
-**Collection:** `aacPhrases`
+**Table:** `aac_phrases`
 **Routes:** `/api/aac/phrase`, `/api/aac/phrases`
 
 ---
@@ -318,7 +318,7 @@ type AacUserPreferencesInput = {
 
 ```ts
 type AacUserPreferences = AacUserPreferencesInput & {
-  _id: string                    // MongoDB ObjectId as string
+  _id: string                    // 24-character hexadecimal ID
   updatedAt: Date                // Last update timestamp (server-set)
 }
 ```
@@ -330,7 +330,7 @@ type AacUserPreferences = AacUserPreferencesInput & {
 - GET returns default object if no doc exists (not 404)
 - `updatedAt` is server-set; client value ignored
 
-**Collection:** `aacUserPreferences`
+**Table:** `aac_preferences`
 **Routes:** `/api/aac/preferences`
 
 ---
@@ -353,7 +353,7 @@ type AacSymbol = {
 ```
 
 **Notes:**
-- Not stored in MongoDB; Mulberry symbols are loaded from static JSON
+- Not stored in Postgres; Mulberry symbols are loaded from static JSON
   (`lib/aac/mulberry-symbols.json`), OpenSymbols results come from a live
   API call (see [12: OpenSymbols API Integration](12-opensymbols-api.md))
 - Used by symbol grids and search utilities
@@ -397,7 +397,7 @@ type AacCategory = {
 - All types use `type` keyword (not `interface`)
 - Input types receive `*Input` suffix: `SpeakerInput`, `AacPhraseInput`, `AacUserPreferencesInput`
 - Main types extend `*Input` with `_id` and runtime fields
-- MongoDB `_id` is stored as string in TypeScript; converted to `ObjectId` by API layer
+- Postgres stores the API field `_id` in a text column named `id`.
 - Runtime fields (`lastUpdatedBy`, `updatedAt`, `createdAt`) are optional at type level but consistently added by API handlers
 - AAC types are validated at runtime using Zod schemas in `lib/aac/aac-validators.ts`
 - Optional fields use `?:` syntax (e.g., `voiceName?: string`)

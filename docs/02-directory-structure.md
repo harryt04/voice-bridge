@@ -7,12 +7,12 @@
 | `app/` | Next.js App Router pages and API routes |
 | `components/` | React components (UI + custom) |
 | `hooks/` | React hooks (state, context, utilities) |
-| `lib/` | Server-side utilities (MongoDB, analytics, helpers) |
+| `lib/` | Server-side utilities (Postgres, analytics, helpers) |
 | `models/` | TypeScript type definitions (barrel export) |
 | `providers/` | React context providers |
 | `utils/` | Client-side utilities (speech, directions, images) |
 | `public/` | Static assets (images, fonts, favicons) |
-| `middleware.ts` | Next.js middleware (Clerk auth redirect) |
+| `middleware.ts` | Next.js middleware (pass-through) |
 | `tsconfig.json` | TypeScript config (strict mode enabled) |
 | `next.config.js` | Next.js build config |
 | `prettier.config.js` | Code formatting (no semicolons, single quotes, Tailwind sort) |
@@ -20,7 +20,7 @@
 | `app/globals.css` | Tailwind CSS 4 theme config |
 | `components.json` | shadcn/ui CLI config (shadcn init generated) |
 | `postcss.config.mjs` | PostCSS (Tailwind processor) |
-| `gulpfile.ts` | Gulp tasks (MongoDB index creation) |
+| `drizzle.config.ts` | Postgres migrations and schema paths |
 
 ---
 
@@ -45,7 +45,7 @@ app/
 │   ├── villager/                 # CRUD single villager
 │   ├── vocabWords/               # List vocabulary words
 │   ├── vocabWord/                # CRUD single vocab word
-│   └── users/                    # Users endpoint (Clerk integration)
+│   └── auth/                     # Better Auth endpoints
 │
 ├── layout.tsx                    # Root layout (provider hierarchy)
 ├── page.tsx                      # Home page (landing or redirect)
@@ -141,24 +141,17 @@ Server-side utilities and core infrastructure.
 
 ```
 lib/
-├── mongo-client.ts               # MongoDB singleton connection
-│                                 # Exports: getMongoClient(), mongoDBConfig
-│
-├── mongo-utils.ts                # MongoDB CRUD operations
-│                                 # Exports: handleDatabaseOperation(), fetchDataFromCollection(),
-│                                 #          speakerAuthCheck()
-│
-├── posthog-server.ts             # PostHog analytics (server-side)
-│
+├── db/                          # Drizzle client and table definitions
+├── auth.ts                      # Better Auth configuration
+├── cards.ts                     # Card routes
+├── speakers.ts                  # Speaker access checks
 └── utils.ts                      # General server utilities
                                   # Exports: cn(), extractParamFromUrl(), capitalizeFirstLetter()
 ```
 
 **Key exports:**
-- `getMongoClient()`: Async function returning MongoDB client singleton
-- `mongoDBConfig`: Object with `dbName` and `collections` mapping
-- `handleDatabaseOperation(req, collectionName, operation)`: Unified CRUD handler for singular endpoints
-- `fetchDataFromCollection(req, collectionName)`: List handler for plural endpoints (respects `?speakerId=` param)
+- `handleDatabaseOperation(req, kind, operation)`: Unified CRUD handler for singular endpoints
+- `listCards(req, kind)`: List handler for plural endpoints (respects `?speakerId=` param)
 - `speakerAuthCheck(req, speakerId)`: Verifies user authorization (parent or villager of speaker)
 
 ---
@@ -203,13 +196,12 @@ React context providers (non-shadcn).
 
 ```
 providers/
-├── posthogProvider.tsx           # PostHog analytics context
 └── themeProvider.tsx             # next-themes dark/light mode context
 ```
 
 **Note:** `SpeakerProvider` lives in `hooks/use-speakers.tsx` (not in `providers/`).
 
-Provider hierarchy in root layout: `PostHogProvider → ThemeProvider → (SidebarProvider) → VBQueryClient`
+Provider hierarchy in root layout: `SessionProvider → ThemeProvider → (SidebarProvider) → VBQueryClient`
 
 ---
 
@@ -273,27 +265,27 @@ Read the UI SDK section of [AGENTS.md](../AGENTS.md) before editing wrappers.
 
 **Singular CRUD Endpoint** (`/api/{resource}/route.ts`):
 ```ts
-import { handleDatabaseOperation } from '@/lib/mongo-utils'
+import { handleDatabaseOperation } from '@/lib/cards'
 
 export async function GET(req: NextRequest) {
-  return handleDatabaseOperation(req, mongoDBConfig.collections.foods, 'GET')
+  return handleDatabaseOperation(req, 'foods', 'GET')
 }
 
 export async function POST(req: NextRequest) {
-  return handleDatabaseOperation(req, mongoDBConfig.collections.foods, 'POST')
+  return handleDatabaseOperation(req, 'foods', 'POST')
 }
 
 export async function DELETE(req: NextRequest) {
-  return handleDatabaseOperation(req, mongoDBConfig.collections.foods, 'DELETE')
+  return handleDatabaseOperation(req, 'foods', 'DELETE')
 }
 ```
 
 **Plural List Endpoint** (`/api/{resources}/route.ts`):
 ```ts
-import { fetchDataFromCollection } from '@/lib/mongo-utils'
+import { listCards } from '@/lib/cards'
 
 export async function GET(req: NextRequest) {
-  return fetchDataFromCollection(req, mongoDBConfig.collections.foods)
+  return listCards(req, 'foods')
 }
 ```
 
@@ -316,13 +308,12 @@ export async function GET(req: NextRequest) {
    - Update `models/index.ts` to `export * from './recipe'`
 
 2. **Database:**
-   - Add collection to `mongoDBConfig.collections` in `lib/mongo-client.ts`
-   - Run `pnpm exec gulp create-indexes` to add indexes
+   - Add the card kind in `lib/db/schema.ts`. Generate a migration if you change the database schema.
 
 3. **API routes:**
    - Create `app/api/recipe/route.ts` (singular CRUD)
    - Create `app/api/recipes/route.ts` (plural list)
-   - Both use `handleDatabaseOperation` and `fetchDataFromCollection` from `lib/mongo-utils.ts`
+   - Both use `handleDatabaseOperation` and `listCards` from `lib/cards.ts`
 
 4. **Page:**
    - Create `app/recipes/page.tsx`
@@ -369,7 +360,7 @@ pnpm run build         # Production build + type check
 pnpm run start         # Start production server
 pnpm run lint          # ESLint check
 pnpm run prettify      # Format all files with Prettier
-pnpm exec gulp create-indexes  # Create MongoDB indexes (requires DB connection)
+pnpm db:migrate  # Apply the pending Postgres migrations
 ```
 
 **Type checking** is part of `pnpm run build`. Run before committing.

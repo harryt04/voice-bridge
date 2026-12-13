@@ -1,11 +1,10 @@
+import { eq } from 'drizzle-orm'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-process.env.MONGO_CONNECTION_STRING =
-  process.env.MONGO_CONNECTION_STRING || 'mongodb://localhost:27017/test'
-process.env.BETTER_AUTH_SECRET =
-  process.env.BETTER_AUTH_SECRET || 'test-secret-at-least-32-characters-long!'
-process.env.BETTER_AUTH_URL =
-  process.env.BETTER_AUTH_URL || 'http://localhost:3000/api/auth'
+import { NextRequest } from 'next/server'
+import { db } from '@/lib/db'
+import { speakers, cards, newId } from '@/lib/db/schema'
+import { auth } from '@/lib/auth'
+import { GET, POST, DELETE } from './route'
 
 vi.mock('@/lib/auth', () => ({
   auth: {
@@ -15,12 +14,6 @@ vi.mock('@/lib/auth', () => ({
   },
 }))
 
-import { NextRequest } from 'next/server'
-import { ObjectId } from 'mongodb'
-import { GET, POST, DELETE } from './route'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { auth } from '@/lib/auth'
-
 describe('/api/place', () => {
   let mockGetSession: any
 
@@ -28,17 +21,12 @@ describe('/api/place', () => {
     mockGetSession = vi.mocked(auth.api.getSession)
     mockGetSession.mockReset()
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.places).deleteMany({})
-    await db.collection(mongoDBConfig.collections.speakers).deleteMany({})
+    await db.delete(speakers)
   })
 
   async function insertSpeaker(overrides: Record<string, any> = {}) {
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakerId = new ObjectId()
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Test Speaker',
       parentId: 'owner-user',
@@ -48,25 +36,18 @@ describe('/api/place', () => {
     return speakerId
   }
 
-  async function insertPlace(speakerId: ObjectId | string, overrides = {}) {
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const result = await db
-      .collection(mongoDBConfig.collections.places)
-      .insertOne({
-        name: 'Park',
-        speakerId: speakerId.toString(),
-        ...overrides,
-      })
-    return result.insertedId
+  async function insertPlace(speakerId: string, overrides = {}) {
+    const [result] = await db
+      .insert(cards)
+      .values({ kind: 'places', name: 'Park', speakerId, ...overrides })
+      .returning()
+    return result._id
   }
 
   describe('GET', () => {
     it('returns 401 when unauthenticated', async () => {
       mockGetSession.mockResolvedValue(null)
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${new ObjectId().toString()}`,
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${newId()}`)
 
       const res = await GET(req)
 
@@ -75,9 +56,7 @@ describe('/api/place', () => {
 
     it('returns 404 when the place does not exist', async () => {
       mockGetSession.mockResolvedValue({ user: { id: 'owner-user' } })
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${new ObjectId().toString()}`,
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${newId()}`)
 
       const res = await GET(req)
 
@@ -88,9 +67,7 @@ describe('/api/place', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'attacker' } })
       const speakerId = await insertSpeaker()
       const placeId = await insertPlace(speakerId)
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${placeId.toString()}`,
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${placeId}`)
 
       const res = await GET(req)
 
@@ -101,9 +78,7 @@ describe('/api/place', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'owner-user' } })
       const speakerId = await insertSpeaker()
       const placeId = await insertPlace(speakerId, { name: 'Park' })
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${placeId.toString()}`,
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${placeId}`)
 
       const res = await GET(req)
       const data = await res.json()
@@ -119,7 +94,7 @@ describe('/api/place', () => {
       const speakerId = await insertSpeaker()
       const req = new NextRequest('http://localhost/api/place', {
         method: 'POST',
-        body: JSON.stringify({ name: 'Zoo', speakerId: speakerId.toString() }),
+        body: JSON.stringify({ name: 'Zoo', speakerId }),
       })
 
       const res = await POST(req)
@@ -134,7 +109,7 @@ describe('/api/place', () => {
       const speakerId = await insertSpeaker()
       const req = new NextRequest('http://localhost/api/place', {
         method: 'POST',
-        body: JSON.stringify({ name: 'Zoo', speakerId: speakerId.toString() }),
+        body: JSON.stringify({ name: 'Zoo', speakerId }),
       })
 
       const res = await POST(req)
@@ -146,16 +121,13 @@ describe('/api/place', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'owner-user' } })
       const speakerId = await insertSpeaker()
       const placeId = await insertPlace(speakerId, { name: 'Park' })
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${placeId.toString()}`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            name: 'Big Park',
-            speakerId: speakerId.toString(),
-          }),
-        },
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${placeId}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Big Park',
+          speakerId,
+        }),
+      })
 
       const res = await POST(req)
       const data = await res.json()
@@ -168,26 +140,22 @@ describe('/api/place', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'attacker' } })
       const speakerId = await insertSpeaker()
       const placeId = await insertPlace(speakerId, { name: 'Park' })
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${placeId.toString()}`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            name: 'Hijacked',
-            speakerId: speakerId.toString(),
-          }),
-        },
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${placeId}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Hijacked',
+          speakerId,
+        }),
+      })
 
       const res = await POST(req)
 
       expect(res.status).toBe(404)
 
-      const client = await getMongoClient()
-      const db = client.db(mongoDBConfig.dbName)
-      const place = await db
-        .collection(mongoDBConfig.collections.places)
-        .findOne({ _id: placeId })
+      const [place] = await db
+        .select()
+        .from(cards)
+        .where(eq(cards._id, placeId))
       expect(place?.name).toBe('Park')
     })
   })
@@ -195,10 +163,9 @@ describe('/api/place', () => {
   describe('DELETE', () => {
     it('returns 404 when the place does not exist', async () => {
       mockGetSession.mockResolvedValue({ user: { id: 'owner-user' } })
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${new ObjectId().toString()}`,
-        { method: 'DELETE' },
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${newId()}`, {
+        method: 'DELETE',
+      })
 
       const res = await DELETE(req)
 
@@ -209,31 +176,28 @@ describe('/api/place', () => {
       mockGetSession.mockResolvedValue({ user: { id: 'attacker' } })
       const speakerId = await insertSpeaker()
       const placeId = await insertPlace(speakerId)
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${placeId.toString()}`,
-        { method: 'DELETE' },
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${placeId}`, {
+        method: 'DELETE',
+      })
 
       const res = await DELETE(req)
 
       expect(res.status).toBe(404)
 
-      const client = await getMongoClient()
-      const db = client.db(mongoDBConfig.dbName)
-      const place = await db
-        .collection(mongoDBConfig.collections.places)
-        .findOne({ _id: placeId })
-      expect(place).not.toBeNull()
+      const [place] = await db
+        .select()
+        .from(cards)
+        .where(eq(cards._id, placeId))
+      expect(place).toBeDefined()
     })
 
     it('deletes the place when the user owns the speaker', async () => {
       mockGetSession.mockResolvedValue({ user: { id: 'owner-user' } })
       const speakerId = await insertSpeaker()
       const placeId = await insertPlace(speakerId)
-      const req = new NextRequest(
-        `http://localhost/api/place?id=${placeId.toString()}`,
-        { method: 'DELETE' },
-      )
+      const req = new NextRequest(`http://localhost/api/place?id=${placeId}`, {
+        method: 'DELETE',
+      })
 
       const res = await DELETE(req)
       const data = await res.json()

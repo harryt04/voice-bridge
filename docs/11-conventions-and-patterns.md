@@ -12,15 +12,15 @@ Consistent naming conventions enable quick pattern recognition and maintainabili
 
 | Element              | Convention           | Location            | Examples                                    |
 | -------------------- | -------------------- | ------------------- | ------------------------------------------- |
-| File names           | `kebab-case`         | All folders         | `generic-items-page.tsx`, `use-speakers.tsx`, `mongo-client.ts` |
+| File names           | `kebab-case`         | All folders         | `generic-items-page.tsx`, `use-speakers.tsx`, `cards.ts` |
 | Component files      | `kebab-case`         | `components/`       | `app-sidebar.tsx`, `speaker-selector.tsx`   |
 | Component functions  | `PascalCase`         | In component files  | `AppSidebar`, `SpeakerSelector`, `PlaceComponent` |
 | Hook files           | `use-*` prefix       | `hooks/`            | `use-mobile.tsx`, `use-speakers.tsx`, `use-query-client.tsx` |
 | Hook functions       | `useXxx` camelCase   | In hook files       | `useSpeakerContext()`, `useIsMobile()`, `useQueryClient()` |
 | Type definitions     | `PascalCase`         | `models/`           | `Speaker`, `Food`, `SpeakerInput`, `Activity` |
 | Input types          | `*Input` suffix      | `models/`           | `SpeakerInput`, `FoodInput`, `PlaceInput`   |
-| Constants            | `SCREAMING_SNAKE`    | Anywhere            | `MOBILE_BREAKPOINT`, `MONGO_CONNECTION_STRING` |
-| Utility functions    | `camelCase`          | `lib/`, `utils/`    | `cn()`, `compressImage()`, `fetchDataFromCollection()` |
+| Constants            | `SCREAMING_SNAKE`    | Anywhere            | `MOBILE_BREAKPOINT`, `DATABASE_URL` |
+| Utility functions    | `camelCase`          | `lib/`, `utils/`    | `cn()`, `compressImage()`, `listCards()` |
 
 ### API Routes
 
@@ -88,8 +88,8 @@ import { useFormState } from './form-context'
 import { auth } from '@/lib/auth'
 import { NextRequest, NextResponse } from 'next/server'
 import { Food } from '@/models'
-import { handleDatabaseOperation } from '@/lib/mongo-utils'
-import { speakerAuthCheck } from '@/lib/mongo-utils'
+import { handleDatabaseOperation } from '@/lib/cards'
+import { speakerAuthCheck } from '@/lib/speakers'
 ```
 
 ### Preferences
@@ -131,7 +131,7 @@ type FoodInput = {
 
 ```typescript
 type Food = FoodInput & {
-  _id: string        // MongoDB ObjectId as string
+  _id: string        // 24-character hexadecimal ID
   userId: string     // better-auth user ID of creator
   lastUpdatedBy?: string
   updatedAt?: Date | string
@@ -267,84 +267,7 @@ export function FoodCard(props: FoodCardProps) {
 
 All API routes follow a consistent structure.
 
-### Standard Pattern
-
-```typescript
-import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/lib/auth'
-import { handleDatabaseOperation } from '@/lib/mongo-utils'
-
-export async function GET(request: NextRequest) {
-  try {
-    const session = await auth.api.getSession({ headers: request.headers })
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    // For list routes: delegate to fetchDataFromCollection
-    // For single routes: implement custom logic or use handleDatabaseOperation
-    const result = await handleDatabaseOperation(
-      request,
-      'foods',
-      'GET',
-    )
-
-    return NextResponse.json(result)
-  } catch (error) {
-    console.error(error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
-
-export async function POST(request: NextRequest) {
-  try {
-    const session = await auth.api.getSession({ headers: request.headers })
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const result = await handleDatabaseOperation(
-      request,
-      'foods',
-      'POST',
-    )
-
-    return NextResponse.json({ success: true, item: result })
-  } catch (error) {
-    console.error(error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
-
-export async function DELETE(request: NextRequest) {
-  try {
-    const session = await auth.api.getSession({ headers: request.headers })
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const result = await handleDatabaseOperation(
-      request,
-      'foods',
-      'DELETE',
-    )
-
-    return NextResponse.json({ success: true })
-  } catch (error) {
-    console.error(error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
-```
+See [the food route](../app/api/food/route.ts) for a single card and [the foods route](../app/api/foods/route.ts) for a list. Both call [the shared handlers](../lib/cards.ts).
 
 ### HTTP Status Codes
 
@@ -409,145 +332,9 @@ Add to `models/index.ts`:
 export type { AnimalInput, Animal } from './animal'
 ```
 
-### Step 2: Create API List Route
+### Steps 2 through 4. Register the card kind and routes
 
-Create `app/api/animals/route.ts`:
-
-```typescript
-import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/lib/auth'
-import { fetchDataFromCollection } from '@/lib/mongo-utils'
-
-export async function GET(request: NextRequest) {
-  try {
-    const session = await auth.api.getSession({ headers: request.headers })
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const { searchParams } = new URL(request.url)
-    const speakerId = searchParams.get('speakerId')
-
-    if (!speakerId) {
-      return NextResponse.json(
-        { error: 'speakerId required' },
-        { status: 400 },
-      )
-    }
-
-    const items = await fetchDataFromCollection(
-      request,
-      'animals',
-    )
-
-    return NextResponse.json({ items })
-  } catch (error) {
-    console.error(error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
-```
-
-### Step 3: Create API CRUD Route
-
-Create `app/api/animal/route.ts`:
-
-```typescript
-import { NextRequest, NextResponse } from 'next/server'
-import { auth } from '@/lib/auth'
-import { handleDatabaseOperation } from '@/lib/mongo-utils'
-
-export async function GET(request: NextRequest) {
-  try {
-    const session = await auth.api.getSession({ headers: request.headers })
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const item = await handleDatabaseOperation(
-      request,
-      'animals',
-      'GET',
-    )
-
-    return NextResponse.json({ item })
-  } catch (error) {
-    console.error(error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
-
-export async function POST(request: NextRequest) {
-  try {
-    const session = await auth.api.getSession({ headers: request.headers })
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const item = await handleDatabaseOperation(
-      request,
-      'animals',
-      'POST',
-    )
-
-    return NextResponse.json({ success: true, item })
-  } catch (error) {
-    console.error(error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
-
-export async function DELETE(request: NextRequest) {
-  try {
-    const session = await auth.api.getSession({ headers: request.headers })
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const { id } = await request.json()
-
-    await handleDatabaseOperation(
-      'DELETE',
-      'animals',
-      { _id: id },
-      { user: user.id },
-    )
-
-    return NextResponse.json({ success: true })
-  } catch (error) {
-    console.error(error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
-```
-
-### Step 4: Add Collection to MongoDB Config
-
-In `lib/mongo-client.ts`, add to `mongoDBConfig.collections`:
-
-```typescript
-const mongoDBConfig = {
-  collections: {
-    speakers: { name: 'speakers', collectionName: 'speakers' },
-    foods: { name: 'foods', collectionName: 'foods' },
-    places: { name: 'places', collectionName: 'places' },
-    animals: { name: 'animals', collectionName: 'animals' }, // ADD THIS
-    // ... etc
-  },
-}
-```
+Add the new kind to the card kind union in `lib/db/schema.ts`. Copy the food and foods routes and change their kind. Cover both in route tests. If the new resource requires new columns, generate and review the migration.
 
 ### Step 5: Create Page
 
@@ -580,30 +367,9 @@ In `components/custom/app-sidebar.tsx`, add to the items array:
 }
 ```
 
-### Step 7: Create MongoDB Index
+### Step 7. Verify the change
 
-In `lib/mongo-utils.ts`, add to `createMongoDbIndexes()`:
-
-```typescript
-export async function createMongoDbIndexes() {
-  const client = getMongoClient()
-  const db = client.db(DATABASE_NAME)
-
-  await db.collection('animals').createIndex({ speakerId: 1 })
-  await db.collection('animals').createIndex({ userId: 1 })
-  // ... other indexes
-}
-```
-
-### Step 8: Deploy & Initialize
-
-```bash
-pnpm run build           # Verify build succeeds
-pnpm run start          # Start production server
-pnpm exec gulp create-indexes # Create MongoDB indexes
-```
-
----
+Run `pnpm db:migrate` on a local database, then `pnpm run ci`.
 
 ## 7. Known Gotchas and Debug Artifacts
 
@@ -620,10 +386,6 @@ VoiceBridge contains some known issues and left-over debug code. Be aware of the
   - Should be removed before production deployment
 
 ### Unused/Abandoned Code
-
-- **`PostHogServerClient`** in `lib/posthog-server.ts`
-  - Exported but never called anywhere in the application
-  - Consider removing if not needed
 
 - **`ItemsList` component** in `components/custom/items-list.tsx`
   - Has no consumers in the application
@@ -960,38 +722,9 @@ export function ItemForm() {
 }
 ```
 
-### Get Current User (Client Component)
+### Get the signed-in user
 
-```typescript
-'use client'
-
-import { useUser } from '@clerk/nextjs'
-
-export function UserProfile() {
-  const { user } = useUser()
-
-  if (!user) return <div>Not authenticated</div>
-  return <div>Logged in as: {user.emailAddresses[0].emailAddress}</div>
-}
-```
-
-### Get Current User (Server Component)
-
-```typescript
-import { currentUser } from '@clerk/nextjs/server'
-
-export default async function ProtectedPage() {
-  const user = await currentUser()
-
-  if (!user) {
-    return <div>Not authenticated</div>
-  }
-
-  return <div>Logged in as: {user.id}</div>
-}
-```
-
----
+Read `useSession().data?.user` from the client hook in `lib/auth-client.tsx`. Server routes use `auth.api.getSession({ headers: req.headers })` from `lib/auth.ts`.
 
 ## Summary
 

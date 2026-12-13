@@ -809,7 +809,7 @@ No props.
 
 1. **Auth Check:**
    - If user is logged in: redirects to `/places` via `router.push()`
-   - If user is logged out: displays Clerk's `<RedirectToSignIn />` component
+   - If user is logged out: redirects to the login page
 
 2. **Routing:**
    - Uses `useRouter()` from `next/navigation` (App Router)
@@ -823,8 +823,8 @@ No props.
 </SignedOut>
 ```
 
-- Only `<SignedOut>` content rendered (Clerk auth wrapper)
-- Delegates to Clerk's built-in sign-in flow
+- Checks the Better Auth session
+- Uses the login form
 
 ### Known Quirks
 
