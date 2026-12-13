@@ -200,99 +200,11 @@ const label = capitalizeFirstLetter(category)
 
 ---
 
-## PostHogClient() — Analytics Client
+## Analytics
 
-**File:** `lib/posthog-server.ts:3-20`
-
-### Purpose
-
-Returns a PostHog analytics client for server-side event tracking. Provides different behavior based on environment (production vs. development).
-
-### Signature
-
-```typescript
-PostHogClient(): PostHog
-```
-
-### Parameters
-
-None.
-
-### Returns
-
-- **Production:** Real PostHog client with immediate flush settings
-  - `flushAt: 1` — Send events immediately (no batching)
-  - `flushInterval: 0` — No delay before sending
-- **Development/Test:** No-op stub object (prevents unnecessary events in dev)
-
-### Examples
-
-```typescript
-import PostHogClient from '@/lib/posthog-server'
-
-export async function POST(req: NextRequest) {
-  try {
-    const posthog = PostHogClient()
-
-    // Event will only be sent in production
-    posthog.capture({
-      distinctId: userId,
-      event: 'speaker_created',
-      properties: {
-        speakerId: id,
-        category: 'food',
-      },
-    })
-
-    return NextResponse.json({ success: true })
-  } catch (error) {
-    console.error(error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
-```
-
-### Environment-Based Behavior
-
-```typescript
-// Development (NODE_ENV !== 'production')
-const posthog = PostHogClient()
-posthog.capture(...)  // No-op (does nothing)
-
-// Production
-const posthog = PostHogClient()
-posthog.capture(...)  // Event sent to PostHog
-```
-
-### Configuration
-
-PostHog settings from environment variables:
-
-```
-NEXT_PUBLIC_POSTHOG_KEY  — API key
-NEXT_PUBLIC_POSTHOG_HOST — PostHog server URL
-```
-
-**If not set in production:** Throws `Error('NEXT_PUBLIC_POSTHOG_KEY is not set')`
-
-### Use Cases
-
-- **Event tracking:** Log user actions (speaker creation, item added, etc.)
-- **Metrics:** Track engagement and feature usage
-- **A/B testing:** Cohort analysis and experiment tracking
-
-### Note
-
-⚠️ **Currently unused in codebase** — While `PostHogClient()` is exported and implemented, no API routes currently call it. Use this pattern when implementing analytics tracking.
-
----
+The root layout includes Vercel Web Analytics and Speed Insights. Both run in the browser.
 
 # utils/ — Client-Side Utilities
-
-Client-side utilities run in the browser and are used in React components and client-side scripts.
 
 ## speakText() — Text-to-Speech
 
@@ -532,7 +444,7 @@ Example compression results:
 
 - **Item images:** Store food/place photos efficiently
 - **Form uploads:** Preview and compress before submission
-- **Database storage:** Reduce MongoDB document size
+- **Database storage:** Reduce stored image size
 - **API transmission:** Smaller payload for faster uploads
 
 ### Error Handling
@@ -781,156 +693,9 @@ function handleSpeakSentence(words, preferences) {
 
 ---
 
-## isValidObjectId() — ObjectId Validation
+## AAC authorization
 
-**File:** `lib/aac/aac-auth.ts` (exported helper)
-
-**Availability:** Server-side (uses MongoDB ObjectId)
-
-### Purpose
-
-Validate ObjectId format before constructing `new ObjectId()` to avoid runtime errors.
-
-### Signature
-
-```typescript
-import { ObjectId } from 'mongodb'
-
-function isValidObjectId(id: string): boolean
-```
-
-### Parameters
-
-- `id` — String to validate
-
-### Returns
-
-`boolean` — `true` if valid ObjectId format, `false` otherwise
-
-### Implementation
-
-```typescript
-function isValidObjectId(id: string): boolean {
-  return ObjectId.isValid(id) && new ObjectId(id).toString() === id
-}
-```
-
-### Usage
-
-```typescript
-// In API route handler
-const { id } = req.query
-
-if (!isValidObjectId(id as string)) {
-  return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
-}
-
-const objectId = new ObjectId(id as string)
-const result = await collection.findOne({ _id: objectId })
-```
-
-### Use Cases
-
-- **Query parameter validation:** Validate `?id=` before use
-- **Prevent errors:** Avoid `new ObjectId()` exceptions
-- **AAC routes:** All phrase/preference endpoints use this check
-
----
-
-## aacMutationAuthCheck() — AAC Authorization
-
-**File:** `lib/aac/aac-auth.ts` (exported helper)
-
-**Availability:** Server-side (uses better-auth + MongoDB)
-
-### Purpose
-
-Check authorization for AAC phrase/preference mutations. Verifies session exists, speaker exists, and user is parent (caregiver).
-
-### Signature
-
-```typescript
-export async function aacMutationAuthCheck(
-  req: NextRequest,
-  speakerId: string,
-): Promise<{ userId: string } | NextResponse>
-```
-
-### Parameters
-
-- `req` — Next.js request object (for headers)
-- `speakerId` — Target speaker's ObjectId
-
-### Returns
-
-**Success:** `{ userId: string }` — User is authorized
-
-**Failure:** `NextResponse.json()` with error:
-- `401` — No session (unauthorized)
-- `404` — Speaker not found
-- `403` — User is not parent of speaker (forbidden)
-
-### Implementation Pattern
-
-```typescript
-const session = await auth.api.getSession({ headers: req.headers })
-if (!session) {
-  return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-}
-
-const db = await getDb()
-const speaker = await db.collection('speakers').findOne({
-  _id: new ObjectId(speakerId),
-})
-
-if (!speaker) {
-  return NextResponse.json({ error: 'Speaker not found' }, { status: 404 })
-}
-
-// Only parent (caregiver) can mutate
-if (speaker.parentId !== session.user.id) {
-  return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-}
-
-return { userId: session.user.id }
-```
-
-### Usage in Route Handlers
-
-```typescript
-// POST /api/aac/phrase
-export async function POST(req: NextRequest) {
-  const { speakerId, text, ...phraseData } = await req.json()
-
-  // Check authorization
-  const authResult = await aacMutationAuthCheck(req, speakerId)
-  if (authResult instanceof NextResponse) return authResult  // Early return on error
-
-  const { userId } = authResult  // Now safely destructure
-
-  // Proceed with mutation...
-  const db = await getDb()
-  const result = await db.collection('aacPhrases').insertOne({
-    speakerId: new ObjectId(speakerId),
-    text,
-    ...phraseData,
-    lastUpdatedBy: userId,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  })
-
-  return NextResponse.json({ insertedId: result.insertedId }, { status: 200 })
-}
-```
-
-### IDOR Prevention
-
-This check prevents **Insecure Direct Object Reference** attacks:
-- Ensures user is parent before allowing mutation on speaker
-- Cannot modify another speaker's phrases by guessing their ObjectId
-- Client-provided `speakerId` is validated against auth
-
----
+`isValidId` checks the 24-character hexadecimal ID format. `aacMutationAuthCheck(req, speakerId)` returns the parent's user ID or an error response. See [access rules](08-authentication.md#access-rules).
 
 ## getPhraseFontSize() — Dynamic Font Sizing
 
@@ -1116,7 +881,6 @@ const searchResults = await provider.searchSymbols('happy')
 | `cn()`                    | `lib/utils.ts:22-24`  | Merge Tailwind classes               | `string`      |
 | `extractParamFromUrl()`   | `lib/utils.ts:33-39`  | Extract query parameter              | `string\|null` |
 | `capitalizeFirstLetter()` | `lib/utils.ts:47-50`  | Capitalize first letter              | `string`      |
-| `PostHogClient()`         | `lib/posthog-server.ts` | Get analytics client                 | `PostHog`     |
 
 ## Client-Side Utilities (utils/)
 
@@ -1132,7 +896,7 @@ const searchResults = await provider.searchSymbols('happy')
 
 | Function                   | File                      | Purpose                           | Returns                          |
 | -------------------------- | ------------------------- | --------------------------------- | -------------------------------- |
-| `isValidObjectId()`        | `lib/aac/aac-auth.ts`     | Validate ObjectId format          | `boolean`                        |
+| `isValidId()`        | `lib/aac/aac-auth.ts`     | Validate ID format          | `boolean`                        |
 | `aacMutationAuthCheck()`   | `lib/aac/aac-auth.ts`     | Check AAC mutation authorization  | `{ userId: string } \| NextResponse` |
 | `mulberryProvider.getCategories()` | `lib/aac/mulberry-provider.ts` | Get all symbol categories | `AacCategory[]`  |
 | `mulberryProvider.getSymbolsByCategory()` | `lib/aac/mulberry-provider.ts` | Get symbols by category | `AacSymbol[]` |
@@ -1149,7 +913,6 @@ const searchResults = await provider.searchSymbols('happy')
 ```typescript
 // Server component or API route
 import { cn, extractParamFromUrl, capitalizeFirstLetter } from '@/lib/utils'
-import PostHogClient from '@/lib/posthog-server'
 ```
 
 ### Importing from utils/

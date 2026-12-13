@@ -16,7 +16,7 @@ Navigate to each section using the links below:
 | 04 | [API Routes](04-api-routes.md) | REST endpoints, request/response patterns, error handling, AAC routes |
 | 05 | [Components](05-components.md) | React components, UI library, component composition, AAC components |
 | 06 | [Hooks and State](06-hooks-and-state.md) | React hooks, state management, context patterns, AAC contexts |
-| 07 | [Database](07-database.md) | MongoDB patterns, collections, queries, indexes, AAC collections |
+| 07 | [Database](07-database.md) | Postgres schema, queries, indexes and migrations |
 | 08 | [Authentication](08-authentication.md) | better-auth, authorization, user roles, AAC authorization, security |
 | 09 | [Styling](09-styling.md) | Tailwind CSS, theme system, design tokens, dark mode |
 | 10 | [Utilities](10-utilities.md) | Helper functions, client utils, server utils, AAC utilities |
@@ -32,18 +32,18 @@ Navigate to each section using the links below:
 - **Framework**: Next.js 16 (App Router)
 - **UI Library**: React 19 (with UI SDK wrappers)
 - **Language**: TypeScript (strict mode)
-- **Database**: MongoDB (direct driver)
+- **Database**: Postgres via Drizzle
 - **Authentication**: better-auth (session-based, Google OAuth)
 - **Styling**: Tailwind CSS 4 + CSS variables
 - **State Management**: TanStack React Query + React Context
 - **Forms**: react-hook-form + zod validation
-- **Analytics**: PostHog
+- **Analytics**: Vercel Web Analytics and Speed Insights
 - **Icons**: lucide-react
 - **Notifications**: UI SDK toast
 - **Theme**: next-themes (dark/light mode)
 - **AAC**: Custom Symbol Provider abstraction (Mulberry, extensible)
 - **Speech**: Web Speech API (TTS utility)
-- **Package Manager**: npm
+- **Package Manager**: pnpm
 
 ### Key File Locations
 
@@ -55,7 +55,7 @@ Navigate to each section using the links below:
 | `components/custom/` | Application-specific components |
 | `models/` | TypeScript type definitions |
 | `hooks/` | React hooks |
-| `lib/` | Server-side utilities, MongoDB, auth checks |
+| `lib/` | Server-side utilities, Postgres, auth checks |
 | `utils/` | Client-side utilities |
 | `providers/` | React context providers |
 | `public/` | Static assets |
@@ -70,8 +70,8 @@ Navigate to each section using the links below:
 | `.eslintrc.json` | ESLint rules and exceptions |
 | `.prettierrc` | Prettier formatting rules (no semicolons, trailing commas) |
 | `package.json` | Dependencies and scripts |
-| `.env.sample` | Environment variables template (better-auth, Google OAuth, MongoDB, OpenSymbols) |
-| `gulpfile.ts` | MongoDB index creation and utility tasks |
+| `.env.sample` | Environment variables template (better-auth, Google OAuth, Postgres, OpenSymbols) |
+| `drizzle.config.ts` | Postgres migrations and schema paths |
 
 ---
 
@@ -104,19 +104,19 @@ All resources (foods, places, activities, etc.) belong to exactly one Speaker. E
 
 ### Provider Hierarchy
 
-Root layout nests 5 providers: SessionProvider → PostHog → Theme → Sidebar → VBQueryClient (Query + Speaker context).
+Root layout nests 4 providers: SessionProvider → Theme → Sidebar → VBQueryClient (Query + Speaker context).
 
 **See:** [01: Architecture §2](01-architecture.md#2-provider-hierarchy)
 
 ### Authentication & Authorization
 
-better-auth handles user identity. Speaker ownership enforced via `speakerAuthCheck()`. Three roles: Parent (full access), Speaker (limited), Villager (read-only).
+better-auth handles user identity. Speaker ownership enforced via `speakerAuthCheck()`. Parents and villagers can edit cards. Only parents can edit AAC data.
 
 **See:** [08: Authentication](08-authentication.md)
 
 ### Database Patterns
 
-Direct MongoDB driver (no ORM). Collections indexed on `speakerId` and `userId`. Centralized CRUD via `handleDatabaseOperation()` and `fetchDataFromCollection()`.
+The shared card handlers use Drizzle and postgres.js. See `lib/db/schema.ts` for indexes and constraints.
 
 **See:** [07: Database](07-database.md)
 
@@ -142,13 +142,9 @@ All routes: get auth → check speaker → execute operation → return JSON. Co
 
 ## Gotchas & Important Notes
 
-### Known Authentication Gaps
+### Speaker permissions
 
-- **Missing authorization checks**: Some API routes don't verify speaker ownership (speakerAuthCheck ignored)
-- **Villager access incomplete**: Villagers should have read-only access, but not fully enforced
-- **No role-based middleware**: Auth checks are per-route, not centralized
-
-**See:** [08: Authentication §Gaps](08-authentication.md#known-gaps)
+See [the access rules](08-authentication.md#access-rules) for sharing and AAC editing rights.
 
 ### Fire-and-Forget Mutations
 
@@ -191,7 +187,6 @@ Update all if domain changes.
 ### Unused Components
 
 - `ItemsList` in `components/custom/items-list.tsx` — no consumers
-- `PostHogServerClient` in `lib/posthog-server.ts` — never called
 
 Consider removing these if not needed.
 
@@ -215,7 +210,7 @@ pnpm run build        # Production build + type check
 pnpm run start        # Start production server
 pnpm run lint         # Check for ESLint violations
 pnpm run prettify     # Format all files with Prettier
-pnpm exec gulp create-indexes  # Create MongoDB indexes
+pnpm db:migrate  # Apply the pending Postgres migrations
 ```
 
 ### Build Verification
@@ -233,10 +228,10 @@ pnpm run prettify     # Format to project standards
 First time setup:
 
 ```bash
-pnpm exec gulp create-indexes  # Creates MongoDB indexes for all collections
+pnpm db:migrate  # Apply the pending Postgres migrations
 ```
 
-This requires `MONGO_CONNECTION_STRING` environment variable set.
+This requires `DATABASE_URL` environment variable set.
 
 ---
 
@@ -404,15 +399,9 @@ pnpm run prettify
 
 This applies Prettier to all files.
 
-### MongoDB Connection Fails
+### Database connection errors
 
-Verify environment variables:
-
-```bash
-echo $MONGO_CONNECTION_STRING
-```
-
-Should output a valid MongoDB URI. Check `.env.local` file.
+Check that the process has a valid `DATABASE_URL` and the database has the current migrations. Keep the URL private.
 
 ### API Returns 401 Unauthorized
 
@@ -434,11 +423,8 @@ User not authenticated or session expired. Verify:
 - **React 19**: https://react.dev
 - **TypeScript**: https://www.typescriptlang.org/docs
 - **Tailwind CSS**: https://tailwindcss.com/docs
-- **MongoDB**: https://docs.mongodb.com/
-- **Clerk**: https://clerk.com/docs
-- **TanStack Query**: https://tanstack.com/query/latest
-- **React Hook Form**: https://react-hook-form.com/
-- **Zod**: https://zod.dev
+- [Drizzle](https://orm.drizzle.team/)
+- [Better Auth](https://www.better-auth.com/)
 
 ### Internal Resources
 

@@ -1,10 +1,11 @@
+import { eq } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+import { preferences } from '@/lib/db/schema'
+import { speakerAuthCheck } from '@/lib/speakers'
 import { auth } from '@/lib/auth'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { AacUserPreferences } from '@/models'
 import { AacPreferencesInputSchema } from '@/lib/aac/aac-validators'
-import { isValidObjectId, aacMutationAuthCheck } from '@/lib/aac/aac-auth'
-import { speakerAuthCheck } from '@/lib/mongo-utils'
+import { isValidId, aacMutationAuthCheck } from '@/lib/aac/aac-auth'
 import { getDefaultPreferences } from '@/lib/aac/default-preferences'
 
 /**
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
       )
     }
 
-    if (!isValidObjectId(speakerId)) {
+    if (!isValidId(speakerId)) {
       return NextResponse.json(
         { error: 'Invalid speakerId format' },
         { status: 400 },
@@ -41,13 +42,10 @@ export async function GET(req: NextRequest) {
       return authCheckResult
     }
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const preferencesCollection = db.collection('aacUserPreferences')
-
-    const prefs = (await preferencesCollection.findOne({
-      speakerId,
-    })) as any as AacUserPreferences | null
+    const [prefs] = await db
+      .select()
+      .from(preferences)
+      .where(eq(preferences.speakerId, speakerId))
 
     // Return default preferences if no custom prefs exist (not 404)
     if (!prefs) {
@@ -57,8 +55,7 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json(prefs, { status: 200 })
-  } catch (error) {
-    console.error('GET /api/aac/preferences error:', error)
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },
@@ -71,7 +68,6 @@ export async function GET(req: NextRequest) {
  * Upsert preferences for a speaker.
  * Auth: aacMutationAuthCheck (caregiver only)
  * Body: AacUserPreferencesInput
- * Uses findOneAndUpdate with {upsert: true}
  */
 export async function POST(req: NextRequest) {
   try {
@@ -95,29 +91,19 @@ export async function POST(req: NextRequest) {
       return authResult
     }
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const preferencesCollection = db.collection('aacUserPreferences')
-
     const now = new Date()
     const updates = {
       ...input,
       updatedAt: now,
     }
 
-    const result = await preferencesCollection.findOneAndUpdate(
-      { speakerId },
-      { $set: updates },
-      { upsert: true, returnDocument: 'after' },
-    )
-
-    if (!result) {
-      return NextResponse.json(updates, { status: 200 })
-    }
-
-    return NextResponse.json(result.value || updates, { status: 200 })
-  } catch (error) {
-    console.error('POST /api/aac/preferences error:', error)
+    const [result] = await db
+      .insert(preferences)
+      .values(updates)
+      .onConflictDoUpdate({ target: preferences.speakerId, set: updates })
+      .returning()
+    return NextResponse.json(result)
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },

@@ -1,11 +1,10 @@
+import { eq } from 'drizzle-orm'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-process.env.MONGO_CONNECTION_STRING =
-  process.env.MONGO_CONNECTION_STRING || 'mongodb://localhost:27017/test'
-process.env.BETTER_AUTH_SECRET =
-  process.env.BETTER_AUTH_SECRET || 'test-secret-at-least-32-characters-long!'
-process.env.BETTER_AUTH_URL =
-  process.env.BETTER_AUTH_URL || 'http://localhost:3000/api/auth'
+import { NextRequest } from 'next/server'
+import { db } from '@/lib/db'
+import { speakers, newId } from '@/lib/db/schema'
+import { auth } from '@/lib/auth'
+import { POST } from './route'
 
 vi.mock('@/lib/auth', () => ({
   auth: {
@@ -15,12 +14,6 @@ vi.mock('@/lib/auth', () => ({
   },
 }))
 
-import { NextRequest } from 'next/server'
-import { ObjectId } from 'mongodb'
-import { POST } from './route'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { auth } from '@/lib/auth'
-
 describe('/api/speaker/activate', () => {
   let mockGetSession: any
 
@@ -28,16 +21,12 @@ describe('/api/speaker/activate', () => {
     mockGetSession = vi.mocked(auth.api.getSession)
     mockGetSession.mockReset()
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    await db.collection(mongoDBConfig.collections.speakers).deleteMany({})
+    await db.delete(speakers)
   })
 
   async function insertSpeaker(overrides: Record<string, any> = {}) {
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakerId = new ObjectId()
-    await db.collection(mongoDBConfig.collections.speakers).insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Test Speaker',
       parentId: 'owner-user',
@@ -51,7 +40,7 @@ describe('/api/speaker/activate', () => {
     mockGetSession.mockResolvedValue(null)
     const req = new NextRequest('http://localhost/api/speaker/activate', {
       method: 'POST',
-      body: JSON.stringify({ speakerId: new ObjectId().toString() }),
+      body: JSON.stringify({ speakerId: newId() }),
     })
 
     const res = await POST(req)
@@ -63,7 +52,7 @@ describe('/api/speaker/activate', () => {
     mockGetSession.mockResolvedValue({ user: { id: 'villager-user' } })
     const req = new NextRequest('http://localhost/api/speaker/activate', {
       method: 'POST',
-      body: JSON.stringify({ speakerId: new ObjectId().toString() }),
+      body: JSON.stringify({ speakerId: newId() }),
     })
 
     const res = await POST(req)
@@ -76,17 +65,16 @@ describe('/api/speaker/activate', () => {
     const speakerId = await insertSpeaker()
     const req = new NextRequest('http://localhost/api/speaker/activate', {
       method: 'POST',
-      body: JSON.stringify({ speakerId: speakerId.toString() }),
+      body: JSON.stringify({ speakerId }),
     })
 
     const res = await POST(req)
     expect(res.status).toBe(200)
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speaker = await db
-      .collection(mongoDBConfig.collections.speakers)
-      .findOne({ _id: speakerId })
+    const [speaker] = await db
+      .select()
+      .from(speakers)
+      .where(eq(speakers._id, speakerId))
     expect(speaker?.villagerIds).toContain('villager-user')
   })
 
@@ -95,16 +83,15 @@ describe('/api/speaker/activate', () => {
     const speakerId = await insertSpeaker({ villagerIds: ['villager-user'] })
     const req = new NextRequest('http://localhost/api/speaker/activate', {
       method: 'POST',
-      body: JSON.stringify({ speakerId: speakerId.toString() }),
+      body: JSON.stringify({ speakerId }),
     })
 
     await POST(req)
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speaker = await db
-      .collection(mongoDBConfig.collections.speakers)
-      .findOne({ _id: speakerId })
+    const [speaker] = await db
+      .select()
+      .from(speakers)
+      .where(eq(speakers._id, speakerId))
     expect(
       speaker?.villagerIds.filter((v: string) => v === 'villager-user'),
     ).toHaveLength(1)

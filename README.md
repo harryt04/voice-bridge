@@ -6,10 +6,10 @@ VoiceBridge is a free and open source web app that helps children or adults with
 
 - **Frontend**: [React 19](https://react.dev), TypeScript, [Tailwind CSS 4](https://tailwindcss.com), [UI SDK](https://ui-sdk.dev)
 - **Backend**: [Next.js 16](https://nextjs.org) (App Router), [better-auth](https://www.better-auth.com)
-- **Database**: [MongoDB](https://www.mongodb.com) (direct driver, no ORM)
+- **Database**: Postgres with Drizzle ORM and postgres.js
 - **State Management**: [TanStack React Query](https://tanstack.com/query), React Context
 - **Forms**: [react-hook-form](https://react-hook-form.com), [Zod](https://zod.dev)
-- **Analytics**: [PostHog](https://posthog.com)
+- **Analytics**: Vercel Web Analytics and Speed Insights
 - **UI Kit**: [UI SDK](https://ui-sdk.dev), [Lucide Icons](https://lucide.dev)
 - **Hosting**: [Coolify](https://coolify.io/docs) (self-hosted)
 
@@ -28,7 +28,7 @@ The `/docs/` directory contains 11 comprehensive markdown files covering archite
 
 - Node.js 24
 - pnpm 11.24.0 (pinned in `package.json`)
-- MongoDB instance (local or cloud)
+- Postgres instance (local or cloud)
 - Google OAuth credentials (for authentication)
 
 ### Clone and Setup
@@ -49,21 +49,16 @@ The `/docs/` directory contains 11 comprehensive markdown files covering archite
    cp .env.sample .env.local
    ```
    Then edit `.env.local` with your actual values:
-   - `NEXT_PUBLIC_POSTHOG_KEY` — PostHog analytics key
-   - `NEXT_PUBLIC_POSTHOG_HOST` — PostHog host URL
    - `BETTER_AUTH_SECRET` — Random string (min 32 chars) for better-auth
    - `BETTER_AUTH_URL` — Server-side auth base URL (e.g., `http://localhost:3000`)
    - `NEXT_PUBLIC_BETTER_AUTH_URL` — Client-side auth base URL (same as above)
    - `GOOGLE_CLIENT_ID` — Google OAuth client ID
    - `GOOGLE_CLIENT_SECRET` — Google OAuth client secret
    - `NEXT_PUBLIC_APP_URL` — Public app URL (e.g., `http://localhost:3000`)
-   - `MONGO_CONNECTION_STRING` — MongoDB connection URI
+   - `DATABASE_URL` points to a development Postgres database.
+   - `OPENSYMBOLS_API_SECRET` enables optional OpenSymbols search.
 
-4. **Create MongoDB indexes** (optional but recommended):
-   ```bash
-   pnpm exec gulp create-indexes
-   ```
-   Note: Gulp is a local development dependency; run `pnpm install --frozen-lockfile` if it is missing.
+4. Export the development `DATABASE_URL` in your shell and run `pnpm db:migrate`.
 
 5. **Start the development server**:
    ```bash
@@ -79,7 +74,7 @@ pnpm run build        # Production build (also serves as type checker)
 pnpm run start        # Start production server
 pnpm run lint         # Run ESLint
 pnpm run prettify     # Format all files with Prettier
-pnpm exec gulp create-indexes  # Create MongoDB indexes
+pnpm db:migrate  # Apply the pending Postgres migrations
 ```
 
 ## Contributing
@@ -173,22 +168,9 @@ Before submitting your PR, ensure:
 - [ ] Documentation is updated if needed
 - [ ] Related issues are referenced in the PR description
 
-## Self-Hosting
+## Deployment
 
-### Basic Setup
-
-1. Supply values for the environment variables (see `.env.sample`)
-2. Deploy to your hosting provider:
-   - **Recommended**: [Coolify](https://coolify.io/docs) (self-hosted Vercel alternative)
-   - **Alternative**: [Vercel](https://vercel.com/new) (easiest if new to Next.js)
-
-### MongoDB Setup
-
-1. Set your `MONGO_CONNECTION_STRING` in `.env.local`
-2. Create indexes in your MongoDB instance:
-   ```bash
-   pnpm exec gulp create-indexes
-   ```
+Vercel runs Next.js on Node 24. Set the variables in [.env.sample](.env.sample) and connect Neon. Only production builds apply migrations. Previews share the production database. See [the database guide](docs/07-database.md) before changing the schema.
 
 ## Code Style
 

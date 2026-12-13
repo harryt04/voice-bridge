@@ -1,9 +1,10 @@
+import { eq, sql } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+import { phrases } from '@/lib/db/schema'
+import { speakerAuthCheck } from '@/lib/speakers'
 import { auth } from '@/lib/auth'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { AacPhrase } from '@/models'
-import { isValidObjectId } from '@/lib/aac/aac-auth'
-import { speakerAuthCheck } from '@/lib/mongo-utils'
+import { isValidId } from '@/lib/aac/aac-auth'
 
 /**
  * GET /api/aac/phrases?speakerId=<speakerId>
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
       )
     }
 
-    if (!isValidObjectId(speakerId)) {
+    if (!isValidId(speakerId)) {
       return NextResponse.json(
         { error: 'Invalid speakerId format' },
         { status: 400 },
@@ -38,18 +39,13 @@ export async function GET(req: NextRequest) {
       return authCheckResult
     }
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const phrasesCollection = db.collection('aacPhrases')
-
-    const phrases = (await phrasesCollection
-      .find({ speakerId })
-      .sort({ sortOrder: 1, createdAt: 1 })
-      .toArray()) as any[] as AacPhrase[]
-
-    return NextResponse.json(phrases, { status: 200 })
-  } catch (error) {
-    console.error('GET /api/aac/phrases error:', error)
+    const rows = await db
+      .select()
+      .from(phrases)
+      .where(eq(phrases.speakerId, speakerId))
+      .orderBy(sql`${phrases.sortOrder} asc nulls first`, phrases.createdAt)
+    return NextResponse.json(rows)
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },

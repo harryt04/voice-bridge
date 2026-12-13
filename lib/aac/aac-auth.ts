@@ -1,17 +1,11 @@
-import { auth } from '@/lib/auth'
+import { eq } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { ObjectId } from 'mongodb'
-import { Speaker } from '@/models'
+import { db } from '@/lib/db'
+import { speakers } from '@/lib/db/schema'
+import { auth } from '@/lib/auth'
 
-/**
- * Validates whether a string is a valid MongoDB ObjectId format.
- *
- * @param id - The string to validate
- * @returns true if the string is a valid ObjectId format, false otherwise
- */
-export function isValidObjectId(id: string): boolean {
-  return ObjectId.isValid(id)
+export function isValidId(id: string): boolean {
+  return typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id)
 }
 
 /**
@@ -39,8 +33,8 @@ export async function aacMutationAuthCheck(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  // Validate ObjectId format before querying
-  if (!isValidObjectId(speakerId)) {
+  // Validate ID format before querying
+  if (!isValidId(speakerId)) {
     return NextResponse.json(
       { error: 'Invalid speaker ID format' },
       { status: 400 },
@@ -48,13 +42,10 @@ export async function aacMutationAuthCheck(
   }
 
   // Check speaker exists
-  const client = await getMongoClient()
-  const db = client.db(mongoDBConfig.dbName)
-  const speakersCollection = db.collection(mongoDBConfig.collections.speakers)
-
-  const speaker = (await speakersCollection.findOne({
-    _id: new ObjectId(speakerId),
-  })) as any as Speaker
+  const [speaker] = await db
+    .select({ parentId: speakers.parentId })
+    .from(speakers)
+    .where(eq(speakers._id, speakerId))
 
   if (!speaker) {
     return NextResponse.json({ error: 'Speaker not found' }, { status: 404 })

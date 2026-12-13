@@ -1,10 +1,11 @@
+import { eq } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+import { phrases } from '@/lib/db/schema'
+import { speakerAuthCheck } from '@/lib/speakers'
 import { auth } from '@/lib/auth'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { ObjectId } from 'mongodb'
-import { AacPhrase } from '@/models'
 import { AacPhraseInputSchema } from '@/lib/aac/aac-validators'
-import { isValidObjectId, aacMutationAuthCheck } from '@/lib/aac/aac-auth'
+import { isValidId, aacMutationAuthCheck } from '@/lib/aac/aac-auth'
 
 /**
  * GET /api/aac/phrase?id=<phraseId>
@@ -23,28 +24,26 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Missing phrase ID' }, { status: 400 })
     }
 
-    if (!isValidObjectId(phraseId)) {
+    if (!isValidId(phraseId)) {
       return NextResponse.json(
         { error: 'Invalid phrase ID format' },
         { status: 400 },
       )
     }
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const phrasesCollection = db.collection('aacPhrases')
-
-    const phrase = (await phrasesCollection.findOne({
-      _id: new ObjectId(phraseId),
-    })) as any as AacPhrase
+    const [phrase] = await db
+      .select()
+      .from(phrases)
+      .where(eq(phrases._id, phraseId))
 
     if (!phrase) {
       return NextResponse.json({ error: 'Phrase not found' }, { status: 404 })
     }
 
+    const denied = await speakerAuthCheck(req, phrase.speakerId)
+    if (denied) return denied
     return NextResponse.json(phrase, { status: 200 })
-  } catch (error) {
-    console.error('GET /api/aac/phrase error:', error)
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },
@@ -81,23 +80,21 @@ export async function POST(req: NextRequest) {
       return authResult
     }
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const phrasesCollection = db.collection('aacPhrases')
-
     const now = new Date()
-    const phrase: Omit<AacPhrase, '_id'> = {
+    const phrase = {
       ...input,
       createdAt: now,
       updatedAt: now,
       lastUpdatedBy: authResult.userId,
     }
 
-    const result = await phrasesCollection.insertOne(phrase as any)
+    const [result] = await db
+      .insert(phrases)
+      .values(phrase)
+      .returning({ _id: phrases._id })
 
-    return NextResponse.json({ insertedId: result.insertedId }, { status: 201 })
-  } catch (error) {
-    console.error('POST /api/aac/phrase error:', error)
+    return NextResponse.json({ insertedId: result._id }, { status: 201 })
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },
@@ -118,7 +115,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: 'Missing phrase ID' }, { status: 400 })
     }
 
-    if (!isValidObjectId(phraseId)) {
+    if (!isValidId(phraseId)) {
       return NextResponse.json(
         { error: 'Invalid phrase ID format' },
         { status: 400 },
@@ -145,14 +142,11 @@ export async function PUT(req: NextRequest) {
       return authResult
     }
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const phrasesCollection = db.collection('aacPhrases')
-
     // IDOR prevention: Verify phrase exists and belongs to authorized speaker
-    const phrase = (await phrasesCollection.findOne({
-      _id: new ObjectId(phraseId),
-    })) as any as AacPhrase
+    const [phrase] = await db
+      .select()
+      .from(phrases)
+      .where(eq(phrases._id, phraseId))
 
     if (!phrase) {
       return NextResponse.json({ error: 'Phrase not found' }, { status: 404 })
@@ -169,14 +163,10 @@ export async function PUT(req: NextRequest) {
       lastUpdatedBy: authResult.userId,
     }
 
-    await phrasesCollection.updateOne(
-      { _id: new ObjectId(phraseId) },
-      { $set: updates },
-    )
+    await db.update(phrases).set(updates).where(eq(phrases._id, phraseId))
 
     return NextResponse.json({ updated: true }, { status: 200 })
-  } catch (error) {
-    console.error('PUT /api/aac/phrase error:', error)
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },
@@ -196,21 +186,18 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Missing phrase ID' }, { status: 400 })
     }
 
-    if (!isValidObjectId(phraseId)) {
+    if (!isValidId(phraseId)) {
       return NextResponse.json(
         { error: 'Invalid phrase ID format' },
         { status: 400 },
       )
     }
 
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const phrasesCollection = db.collection('aacPhrases')
-
     // Get phrase to check speaker ownership
-    const phrase = (await phrasesCollection.findOne({
-      _id: new ObjectId(phraseId),
-    })) as any as AacPhrase
+    const [phrase] = await db
+      .select()
+      .from(phrases)
+      .where(eq(phrases._id, phraseId))
 
     if (!phrase) {
       return NextResponse.json({ error: 'Phrase not found' }, { status: 404 })
@@ -222,16 +209,16 @@ export async function DELETE(req: NextRequest) {
       return authResult
     }
 
-    const result = await phrasesCollection.deleteOne({
-      _id: new ObjectId(phraseId),
-    })
+    const result = await db
+      .delete(phrases)
+      .where(eq(phrases._id, phraseId))
+      .returning({ _id: phrases._id })
 
     return NextResponse.json(
-      { deleted: true, deletedCount: result.deletedCount },
+      { deleted: true, deletedCount: result.length },
       { status: 200 },
     )
-  } catch (error) {
-    console.error('DELETE /api/aac/phrase error:', error)
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },

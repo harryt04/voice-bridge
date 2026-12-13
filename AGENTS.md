@@ -4,7 +4,7 @@
 
 VoiceBridge is a full-stack Next.js 16 (App Router) web app helping individuals with autism
 communicate using visual tools. Stack: TypeScript, React 19, UI SDK, Tailwind CSS 4,
-MongoDB (direct driver), better-auth, TanStack React Query, PostHog analytics.
+Postgres via Drizzle, better-auth, TanStack React Query, Vercel Web Analytics and Speed Insights.
 
 ## Comprehensive Codebase Documentation
 
@@ -17,7 +17,7 @@ The `/docs/` directory contains 11 comprehensive markdown files covering:
 - Complete API endpoint specifications  
 - All React components and their behavior
 - React hooks and state management
-- Database patterns and MongoDB operations
+- Database patterns and Postgres operations
 - Authentication and authorization flows
 - Styling configuration and best practices
 - Naming conventions and contribution guidelines
@@ -31,11 +31,11 @@ Refer to the docs when building or modifying any feature. If you have made chang
 pnpm run dev          # Start dev server (next dev)
 pnpm run build        # Production build (next build) — also serves as the type checker
 pnpm run start        # Start production server
-pnpm run lint         # ESLint via next lint
+pnpm run lint         # ESLint
 pnpm run prettify     # Format all files with Prettier (prettier --write .)
 pnpm run prep         # Alias for prettify — run before opening a PR
 pnpm run ci           # PR merge gate: format check + lint + build + test (non-mutating)
-pnpm exec gulp create-indexes  # Create MongoDB indexes (requires DB connection)
+pnpm db:migrate  # Apply the pending Postgres migrations
 ```
 
 To verify changes before opening a PR, run:
@@ -56,9 +56,9 @@ components/
   ui/                   # styled UI SDK wrappers
   custom/               # App-specific components
 hooks/                  # React hooks (use-mobile, use-speakers, use-query-client)
-lib/                    # Core utilities: mongo-client, mongo-utils, posthog-server, utils
+lib/                    # Core utilities: db, cards, speakers, auth, utils
 models/                 # TypeScript type definitions with barrel export (models/index.ts)
-providers/              # React context providers (PostHog, theme)
+providers/              # React context providers (theme)
 utils/                  # Client-side utilities (directions, imageUtils, speech)
 public/                 # Static assets (favicon/PWA icons + site.webmanifest live at the root)
 ```
@@ -71,26 +71,17 @@ public/                 # Static assets (favicon/PWA icons + site.webmanifest li
   - A file can override its project's default environment with a
     `// @vitest-environment jsdom` comment at the top (used for `utils/`
     files that touch browser APIs like `window`/`Image`/canvas).
-- **Database tests**: `mongodb-memory-server` provides a real in-memory
-  MongoDB, started once in `vitest.global-setup.ts` (sets
-  `MONGO_CONNECTION_STRING` before any module loads). Tests talk to real
-  collections via `getMongoClient()` — do not mock the MongoDB driver.
-  `fileParallelism` is disabled repo-wide so test files sharing the DB don't
-  race each other's `deleteMany()` calls.
+- **Database tests** use PGlite with the committed Drizzle migrations and the postgres.js driver. Keep test files serial and use the database supplied by Vitest. See [the database guide](docs/07-database.md).
 - **Auth**: `@/lib/auth` (better-auth) is mocked per-test-file with
   `vi.mock('@/lib/auth', () => ({ auth: { api: { getSession: vi.fn() } } }))`,
   then `vi.mocked(auth.api.getSession).mockResolvedValue(...)` controls the
   session per test.
-- **Env var boilerplate**: node-project test files set
-  `MONGO_CONNECTION_STRING` / `BETTER_AUTH_SECRET` / `BETTER_AUTH_URL`
-  fallbacks at the top of the file (before other imports) — copy this from
-  an existing file like `lib/mongo-utils.test.ts` rather than reinventing it.
 - **API route tests**: import the route's `GET`/`POST`/`DELETE` handlers
   directly and call them with a constructed `NextRequest`; assert on
   `res.status` and `await res.json()`. Route handlers that are thin wrappers
-  around `handleDatabaseOperation`/`fetchDataFromCollection`
-  (`lib/mongo-utils.ts`) only need a small wiring test, since the shared
-  logic itself is covered by `lib/mongo-utils.test.ts`.
+  around `handleDatabaseOperation`/`listCards`
+  (`lib/cards.ts`) only need a small wiring test, since the shared
+  logic itself is covered by `lib/cards.test.ts`.
 - **Component tests**: `@testing-library/react` + `@testing-library/user-event`.
   Mock `next/navigation` (`useRouter`, `useSearchParams`) and `@/lib/auth-client`
   per test file. Use `fireEvent.submit(form)` (not a button click) to test
@@ -133,7 +124,7 @@ adjust Tailwind class order — the plugin handles it.
 | Hooks (functions) | `use` prefix      | `useSpeakerContext`, `useIsMobile`             |
 | Types             | PascalCase        | `Food`, `FoodInput`, `Speaker`                 |
 | Input types       | `*Input` suffix   | `PlaceInput`, `SpeakerInput`                   |
-| Constants         | SCREAMING_SNAKE   | `MOBILE_BREAKPOINT`, `MONGO_CONNECTION_STRING` |
+| Constants         | SCREAMING_SNAKE   | `MOBILE_BREAKPOINT`, `DATABASE_URL` |
 | API routes        | singular for CRUD | `/api/food` (GET/POST/DELETE)                  |
 | API list routes   | plural            | `/api/foods` (GET list)                        |
 
@@ -160,7 +151,7 @@ adjust Tailwind class order — the plugin handles it.
 - **Local state**: `useState` / `useEffect`
 - **Global state**: React Context (`SpeakerContext`) wrapping React Query
 - **Provider hierarchy** (in root layout):
-  `SessionProvider > PostHogProvider > ThemeProvider > SidebarProvider > VBQueryClient`
+  `SessionProvider > ThemeProvider > SidebarProvider > VBQueryClient`
 
 ### Error Handling
 
@@ -174,10 +165,9 @@ adjust Tailwind class order — the plugin handles it.
 
 ### Database
 
-- Direct MongoDB driver (no ORM) via singleton `MongoClient` in `lib/mongo-client.ts`
-- Centralized CRUD in `lib/mongo-utils.ts` (`handleDatabaseOperation`, `fetchDataFromCollection`)
-- Database name: `voicebridge-${process.env.NODE_ENV}` (environment-based)
-- Auth check per request via `speakerAuthCheck` (verifies parent or villager of speaker)
+- Use the shared Drizzle client in `lib/db/index.ts` and schema in `lib/db/schema.ts`.
+- Use `lib/cards.ts` for card routes and `lib/speakers.ts` for membership checks.
+- Generate and commit migrations with `pnpm db:generate`. Run `pnpm db:migrate` locally.
 
 ### API Route Pattern
 
@@ -185,15 +175,15 @@ Standard API route handler structure:
 
 ```ts
 import { NextRequest, NextResponse } from 'next/server'
-import { currentUser } from '@clerk/nextjs/server'
+import { auth } from '@/lib/auth'
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await currentUser()
+    const user = await auth.api.getSession({ headers: request.headers })
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
-    // ... business logic using mongo-utils
+    // ... business logic using Drizzle
     return NextResponse.json(result)
   } catch (error) {
     console.error(error)
@@ -223,15 +213,13 @@ Extends: `next/core-web-vitals`, `eslint:recommended`, `plugin:react/recommended
 Required (see `.env.sample`):
 
 ```
-NEXT_PUBLIC_POSTHOG_KEY       # PostHog analytics key
-NEXT_PUBLIC_POSTHOG_HOST      # PostHog host URL
 BETTER_AUTH_SECRET            # better-auth secret (min 32 chars)
 BETTER_AUTH_URL               # Server-side auth base URL
 NEXT_PUBLIC_BETTER_AUTH_URL   # Client-side auth base URL
 GOOGLE_CLIENT_ID              # Google OAuth client ID
 GOOGLE_CLIENT_SECRET          # Google OAuth client secret
 NEXT_PUBLIC_APP_URL           # Public app URL for callbacks and links
-MONGO_CONNECTION_STRING       # MongoDB connection URI
+DATABASE_URL       # Postgres connection URI
 ```
 
 ## Git Conventions
@@ -242,8 +230,8 @@ MONGO_CONNECTION_STRING       # MongoDB connection URI
 
 ## Key Dependencies to Know
 
-- `better-auth` — authentication (with MongoDB adapter)
-- `mongodb` — database (direct driver, no ORM)
+- `better-auth` — authentication (with Drizzle adapter)
+- `drizzle-orm` and `postgres` for Postgres
 - `@tanstack/react-query` — server state / caching
 - `zod` + `react-hook-form` — form validation
 - `@ui-sdk/react/toast` — toast notifications

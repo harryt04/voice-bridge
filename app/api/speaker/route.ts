@@ -1,119 +1,49 @@
-import { auth } from '@/lib/auth'
+import { and, eq } from 'drizzle-orm'
 import { NextRequest, NextResponse } from 'next/server'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { ObjectId } from 'mongodb'
+import { auth } from '@/lib/auth'
+import { db } from '@/lib/db'
+import { speakers } from '@/lib/db/schema'
+import { speakerAccess, speakerNotFound } from '@/lib/speakers'
 
-// Helper to extract `id` from the query
-function extractIdFromQuery(req: NextRequest): string | null {
-  const url = new URL(req.url)
-  return url.searchParams.get('id')
-}
-
-// GET, PATCH, DELETE for a specific speaker
-export async function GET(req: NextRequest) {
+async function speakerRequest(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers })
-  const id = extractIdFromQuery(req)
-
-  if (!id) {
+  if (!session)
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const id = req.nextUrl.searchParams.get('id')
+  if (!id && req.method !== 'POST')
     return NextResponse.json({ error: 'Missing ID' }, { status: 400 })
-  }
-
+  const userId = session.user.id
+  const match = and(eq(speakers._id, id ?? ''), speakerAccess(userId))
   try {
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    if (req.method === 'GET') {
+      const [speaker] = await db.select().from(speakers).where(match)
+      return speaker ? NextResponse.json(speaker) : speakerNotFound()
     }
-
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakersCollection = db.collection(mongoDBConfig.collections.speakers)
-
-    const speaker = await speakersCollection.findOne({
-      _id: new ObjectId(id),
-    })
-
-    if (
-      !speaker ||
-      (speaker.parentId !== session.user.id &&
-        !speaker.villagerIds?.includes(session.user.id))
-    ) {
-      return NextResponse.json(
-        { error: 'Speaker not found or unauthorized' },
-        { status: 404 },
-      )
+    if (req.method === 'DELETE') {
+      const deleted = await db
+        .delete(speakers)
+        .where(match)
+        .returning({ _id: speakers._id })
+      if (!deleted.length) return speakerNotFound()
+      return NextResponse.json({ success: true, deletedCount: deleted.length })
     }
-
-    return NextResponse.json(speaker, { status: 200 })
-  } catch (error) {
-    console.error('Error:', error)
-    return NextResponse.json(
-      { error: 'Internal Server Error' },
-      { status: 500 },
-    )
-  }
-}
-
-export async function POST(req: NextRequest) {
-  const session = await auth.api.getSession({ headers: req.headers })
-  const id = extractIdFromQuery(req)
-
-  try {
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const body = await req.json()
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakersCollection = db.collection(mongoDBConfig.collections.speakers)
-
-    const existingSpeaker = id
-      ? await speakersCollection.findOne({
-          _id: new ObjectId(id),
-        })
-      : undefined
-
-    if (
-      existingSpeaker &&
-      existingSpeaker.parentId !== session.user.id &&
-      !existingSpeaker.villagerIds?.includes(session.user.id)
-    ) {
-      return NextResponse.json(
-        { error: 'Speaker not found or unauthorized' },
-        { status: 404 },
-      )
-    }
-
-    const updatedSpeaker = {
-      parentId: existingSpeaker?.parentId ?? session.user.id,
-      ...body,
-      lastUpdatedBy: session.user.id,
+    const { name, villagerIds, isArchived } = await req.json()
+    const fields = {
+      name,
+      villagerIds,
+      isArchived,
+      lastUpdatedBy: userId,
       updatedAt: new Date(),
     }
-
-    if (!existingSpeaker) {
-      speakersCollection.insertOne(updatedSpeaker)
-      return NextResponse.json(
-        { success: true, updatedCount: 1, updatedSpeaker },
-        { status: 200 },
-      )
-    } else {
-      delete updatedSpeaker._id
-      const result = await speakersCollection.updateOne(
-        { _id: existingSpeaker._id },
-        { $set: updatedSpeaker },
-      )
-
-      return NextResponse.json(
-        {
-          success: true,
-          updatedCount: result.modifiedCount,
-          updatedSpeaker: { ...updatedSpeaker, _id: existingSpeaker._id },
-        },
-        { status: 200 },
-      )
-    }
-  } catch (error) {
-    console.error('Error:', error)
+    const [updatedSpeaker] = id
+      ? await db.update(speakers).set(fields).where(match).returning()
+      : await db
+          .insert(speakers)
+          .values({ ...fields, parentId: userId })
+          .returning()
+    if (!updatedSpeaker) return speakerNotFound()
+    return NextResponse.json({ success: true, updatedCount: 1, updatedSpeaker })
+  } catch {
     return NextResponse.json(
       { error: 'Internal Server Error' },
       { status: 500 },
@@ -121,49 +51,8 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function DELETE(req: NextRequest) {
-  const session = await auth.api.getSession({ headers: req.headers })
-  const id = extractIdFromQuery(req)
-
-  if (!id) {
-    return NextResponse.json({ error: 'Missing ID' }, { status: 400 })
-  }
-
-  try {
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakersCollection = db.collection(mongoDBConfig.collections.speakers)
-
-    const existingSpeaker = await speakersCollection.findOne({
-      _id: new ObjectId(id),
-    })
-
-    if (
-      !existingSpeaker ||
-      (existingSpeaker.parentId !== session.user.id &&
-        !existingSpeaker.villagerIds?.includes(session.user.id))
-    ) {
-      return NextResponse.json(
-        { error: 'Speaker not found or unauthorized' },
-        { status: 404 },
-      )
-    }
-
-    const result = await speakersCollection.deleteOne({ _id: new ObjectId(id) })
-
-    return NextResponse.json(
-      { success: true, deletedCount: result.deletedCount },
-      { status: 200 },
-    )
-  } catch (error) {
-    console.error('Error:', error)
-    return NextResponse.json(
-      { error: 'Internal Server Error' },
-      { status: 500 },
-    )
-  }
+export {
+  speakerRequest as GET,
+  speakerRequest as POST,
+  speakerRequest as DELETE,
 }

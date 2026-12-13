@@ -1,14 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-// Set env vars BEFORE any imports
-process.env.MONGO_CONNECTION_STRING =
-  process.env.MONGO_CONNECTION_STRING || 'mongodb://localhost:27017/test'
-process.env.BETTER_AUTH_SECRET =
-  process.env.BETTER_AUTH_SECRET || 'test-secret-at-least-32-characters-long!'
-process.env.BETTER_AUTH_URL =
-  process.env.BETTER_AUTH_URL || 'http://localhost:3000/api/auth'
-// NODE_ENV is set to 'test' by Vitest automatically; it's also readonly
-// per Next.js's type declarations, so it can't be assigned here.
+import { NextRequest } from 'next/server'
+import { db } from '@/lib/db'
+import { speakers, newId } from '@/lib/db/schema'
+import { auth } from '@/lib/auth'
+import { isValidId, aacMutationAuthCheck } from './aac-auth'
 
 vi.mock('@/lib/auth', () => ({
   auth: {
@@ -18,29 +13,22 @@ vi.mock('@/lib/auth', () => ({
   },
 }))
 
-import { NextRequest } from 'next/server'
-import { isValidObjectId, aacMutationAuthCheck } from './aac-auth'
-import { getMongoClient, mongoDBConfig } from '@/lib/mongo-client'
-import { ObjectId } from 'mongodb'
-
-import { auth } from '@/lib/auth'
-
-describe('isValidObjectId', () => {
-  it('validates a valid ObjectId', () => {
-    const validId = new ObjectId().toString()
-    expect(isValidObjectId(validId)).toBe(true)
+describe('isValidId', () => {
+  it('validates a valid Id', () => {
+    const validId = newId()
+    expect(isValidId(validId)).toBe(true)
   })
 
-  it('rejects an invalid ObjectId', () => {
-    expect(isValidObjectId('not-an-id')).toBe(false)
+  it('rejects an invalid Id', () => {
+    expect(isValidId('not-an-id')).toBe(false)
   })
 
   it('rejects empty string', () => {
-    expect(isValidObjectId('')).toBe(false)
+    expect(isValidId('')).toBe(false)
   })
 
   it('rejects null', () => {
-    expect(isValidObjectId(null as any)).toBe(false)
+    expect(isValidId(null as any)).toBe(false)
   })
 })
 
@@ -73,12 +61,9 @@ describe('aacMutationAuthCheck', () => {
 
   it('returns 404 when speaker not found', async () => {
     mockGetSession.mockResolvedValue({ user: { id: 'user123' } })
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakersCollection = db.collection(mongoDBConfig.collections.speakers)
-    await speakersCollection.deleteMany({})
+    await db.delete(speakers)
 
-    const validId = new ObjectId().toString()
+    const validId = newId()
     const req = new NextRequest('http://localhost/api/test')
     const result = await aacMutationAuthCheck(req, validId)
 
@@ -87,40 +72,34 @@ describe('aacMutationAuthCheck', () => {
 
   it('returns 403 when user is not parent of speaker', async () => {
     mockGetSession.mockResolvedValue({ user: { id: 'user123' } })
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakersCollection = db.collection(mongoDBConfig.collections.speakers)
-    await speakersCollection.deleteMany({})
+    await db.delete(speakers)
 
-    const speakerId = new ObjectId()
-    await speakersCollection.insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Test Speaker',
       parentId: 'different-user',
     })
 
     const req = new NextRequest('http://localhost/api/test')
-    const result = await aacMutationAuthCheck(req, speakerId.toString())
+    const result = await aacMutationAuthCheck(req, speakerId)
 
     expect(result).toHaveProperty('status', 403)
   })
 
   it('returns {userId} when authorization succeeds', async () => {
     mockGetSession.mockResolvedValue({ user: { id: 'user123' } })
-    const client = await getMongoClient()
-    const db = client.db(mongoDBConfig.dbName)
-    const speakersCollection = db.collection(mongoDBConfig.collections.speakers)
-    await speakersCollection.deleteMany({})
+    await db.delete(speakers)
 
-    const speakerId = new ObjectId()
-    await speakersCollection.insertOne({
+    const speakerId = newId()
+    await db.insert(speakers).values({
       _id: speakerId,
       name: 'Test Speaker',
       parentId: 'user123',
     })
 
     const req = new NextRequest('http://localhost/api/test')
-    const result = await aacMutationAuthCheck(req, speakerId.toString())
+    const result = await aacMutationAuthCheck(req, speakerId)
 
     expect(result).toEqual({ userId: 'user123' })
   })

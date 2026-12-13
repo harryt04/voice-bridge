@@ -1,3 +1,4 @@
+.vercel
 **/*.md
 node_modules
 .next

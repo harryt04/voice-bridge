@@ -20,12 +20,11 @@ if (!session) {
 }
 ```
 
-**Known Issue:** `speakerAuthCheck()` is called but its 404 response is not propagated in generic routes (`handleDatabaseOperation`). Auth check is non-blocking.
 
 ## Query Params Conventions
 
-- Singular routes: `?id=<ObjectId>` for GET/DELETE, POST without id creates new item
-- Plural routes: `?speakerId=<ObjectId>` for filtering collections by speaker
+- Singular routes: `?id=<ID>` for GET/DELETE, POST without id creates new item
+- Plural routes: `?speakerId=<ID>` for filtering cards by speaker
 
 ---
 
@@ -35,7 +34,7 @@ if (!session) {
 
 **List all speakers for authenticated user**
 
-**Auth:** Required (Clerk userId)
+**Auth:** Required (Better Auth userId)
 
 **Response:** `Speaker[]`
 
@@ -75,7 +74,7 @@ if (!session) {
 **Auth:** Required
 
 **Query Params:**
-- `id` (required): Speaker ObjectId as string
+- `id` (required): Speaker ID as string
 
 **Response:** `Speaker`
 
@@ -89,7 +88,6 @@ if (!session) {
 **Auth Check:**
 - User must be `parentId` OR in `villagerIds`
 
-**Known Bug:** Auth check uses `||` (should be `&&`). Line 36: `!speaker.villagerIds.includes(user.userId) || speaker.parentId !== user.userId` — currently returns 404 only if EITHER condition is true, allowing unauthorized access in some cases.
 
 **Example Response:**
 
@@ -114,7 +112,7 @@ if (!session) {
 **Auth:** Required
 
 **Query Params:**
-- `id` (optional): Speaker ObjectId. If provided, updates existing speaker; if omitted, creates new.
+- `id` (optional): Speaker ID. If provided, updates existing speaker; if omitted, creates new.
 
 **Request Body:**
 
@@ -152,7 +150,6 @@ if (!session) {
 - **Update (with id):** Updates existing speaker, preserves `parentId`, updates runtime fields
 - Adds `lastUpdatedBy` and `updatedAt` fields
 
-**Known Bug:** On create, `insertOne` is **not awaited** (fire-and-forget). Response returns before insert completes.
 
 ---
 
@@ -163,7 +160,7 @@ if (!session) {
 **Auth:** Required
 
 **Query Params:**
-- `id` (required): Speaker ObjectId
+- `id` (required): Speaker ID
 
 **Response:**
 
@@ -182,14 +179,13 @@ if (!session) {
 - `500` — Internal server error
 
 **Behavior:**
-- Currently hard-deletes via `deleteOne()`
-- No auth check on speaker ownership (checks only that speaker exists)
+- A parent or villager can delete a speaker. A physical delete also removes its cards, phrases and preferences.
 
 ---
 
 ### POST /api/speaker/activate
 
-**Add user to speaker's villagerIds (read-only collaborator)**
+**Add user to speaker's villagerIds (collaborator)**
 
 **Auth:** Required
 
@@ -207,8 +203,6 @@ if (!session) {
 {
   "acknowledged": true,
   "modifiedCount": 1,
-  "upsertedId": null,
-  "upsertedCount": 0,
   "matchedCount": 1
 }
 ```
@@ -220,7 +214,7 @@ if (!session) {
 - `500` — Internal server error
 
 **Behavior:**
-- Uses `$addToSet` to add `user.userId` to speaker's `villagerIds` array
+- Atomically adds the session user ID to speaker's `villagerIds` array
 - Prevents duplicates (idempotent)
 
 ---
@@ -232,7 +226,7 @@ if (!session) {
 **Auth:** Required
 
 **Query Params:**
-- `speakerId` (required): Speaker ObjectId
+- `speakerId` (required): Speaker ID
 
 **Response:** `Food[]`
 
@@ -243,7 +237,7 @@ if (!session) {
 
 **Behavior:**
 - Filters foods by `speakerId`
-- Runs `speakerAuthCheck()` but response not propagated (non-blocking)
+- Returns 404 if the speaker access check fails
 
 **Example Response:**
 
@@ -272,7 +266,7 @@ if (!session) {
 **Auth:** Required
 
 **Query Params:**
-- `id` (required for GET/DELETE): Food ObjectId
+- `id` (required for GET/DELETE): Food ID
 - `id` (optional for POST): If provided, updates; if omitted, creates
 
 **GET Response:** `Food`
@@ -322,7 +316,6 @@ if (!session) {
 - `404` — Item not found (GET only)
 - `500` — Internal server error
 
-**Known Bug (POST create):** `insertOne` is **not awaited** (fire-and-forget). Response returns before insert completes.
 
 ---
 
@@ -333,7 +326,7 @@ if (!session) {
 **Auth:** Required
 
 **Query Params:**
-- `speakerId` (required): Speaker ObjectId
+- `speakerId` (required): Speaker ID
 
 **Response:** `Place[]`
 
@@ -382,7 +375,6 @@ if (!session) {
 }
 ```
 
-**Known Bug (POST create):** `insertOne` is **not awaited** (fire-and-forget).
 
 **Response Field Naming Quirk:** Uses `updatedPlace` instead of `updatedItem` (inconsistent with generic handler).
 
@@ -516,11 +508,8 @@ DELETE responses consistently use `deletedCount`. POST update responses sometime
 
 ## Known Bugs & Quirks Summary
 
-1. **POST create fire-and-forget:** `/api/speaker`, `/api/place` don't await `insertOne()`
-2. **Auth check non-blocking:** `speakerAuthCheck()` response not propagated in generic routes
-3. **Auth logic error in GET /api/speaker:** Line 36 uses `||` instead of `&&`, allowing unauthorized access
-4. **Response field naming:** Inconsistent use of `updatedItem`, `updatedPlace`, `updatedSpeaker`, `updatedCount`, `modifiedCount`
-5. **Default speaker auto-create:** GET `/api/speakers` creates default speaker in DB even for simple list requests
+1. **Response field naming:** Inconsistent use of `updatedItem`, `updatedPlace`, `updatedSpeaker`, `updatedCount`, `modifiedCount`
+2. **Default speaker auto-create:** GET `/api/speakers` creates default speaker in DB even for simple list requests
 
 ---
 
@@ -537,25 +526,9 @@ These routes handle AAC phrase management and preference configuration. All AAC 
 - Use `aacMutationAuthCheck(req, speakerId)` utility
 - Helper verifies: session exists (401), speaker exists (404), `speaker.parentId === session.user.id` (403)
 
-### ObjectId Validation
+### ID validation
 
-All AAC routes that accept `id` or `speakerId` query/body parameters must validate format before constructing `new ObjectId()`:
-
-```ts
-import { ObjectId } from 'mongodb'
-
-function isValidObjectId(id: string): boolean {
-  return ObjectId.isValid(id) && new ObjectId(id).toString() === id
-}
-
-if (!isValidObjectId(speakerId)) {
-  return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
-}
-```
-
-Invalid ObjectIds return `400 Bad Request`.
-
----
+AAC routes use `isValidId` in `lib/aac/aac-auth.ts` to check for 24 hexadecimal characters. Invalid IDs return HTTP 400.
 
 ### GET /api/aac/phrase?id=<id>
 
@@ -564,13 +537,13 @@ Invalid ObjectIds return `400 Bad Request`.
 **Auth:** Required (parent or villager)
 
 **Query Params:**
-- `id` (required): Phrase ObjectId
+- `id` (required): Phrase ID
 
 **Response:** `AacPhrase`
 
 **Status Codes:**
 - `200` — Success
-- `400` — Invalid ObjectId format
+- `400` — Invalid ID format
 - `401` — Unauthorized
 - `404` — Phrase not found
 - `500` — Internal server error
@@ -631,7 +604,7 @@ Invalid ObjectIds return `400 Bad Request`.
 
 **Validation Rules:**
 - `text`: 1-200 characters, required
-- `speakerId`: valid ObjectId, required, must match speaker in auth check
+- `speakerId`: valid ID, required, must match speaker in auth check
 - `sortOrder`: non-negative integer, optional
 - Other fields: optional strings
 
@@ -647,7 +620,7 @@ Invalid ObjectIds return `400 Bad Request`.
 **Auth:** Required (caregiver-only)
 
 **Query Params:**
-- `id` (required): Phrase ObjectId
+- `id` (required): Phrase ID
 
 **Request Body:** `AacPhraseInput` (same as POST)
 
@@ -661,7 +634,7 @@ Invalid ObjectIds return `400 Bad Request`.
 
 **Status Codes:**
 - `200` — Success
-- `400` — Invalid ObjectId format or invalid input
+- `400` — Invalid ID format or invalid input
 - `401` — Unauthorized (no session)
 - `403` — Forbidden (not the speaker's parent, or phrase belongs to different speaker)
 - `404` — Phrase or speaker not found
@@ -680,7 +653,7 @@ Invalid ObjectIds return `400 Bad Request`.
 **Auth:** Required (caregiver-only)
 
 **Query Params:**
-- `id` (required): Phrase ObjectId
+- `id` (required): Phrase ID
 
 **Response:**
 
@@ -692,7 +665,7 @@ Invalid ObjectIds return `400 Bad Request`.
 
 **Status Codes:**
 - `200` — Success
-- `400` — Invalid ObjectId format
+- `400` — Invalid ID format
 - `401` — Unauthorized
 - `403` — Forbidden (not the speaker's parent)
 - `404` — Phrase or speaker not found
@@ -707,13 +680,13 @@ Invalid ObjectIds return `400 Bad Request`.
 **Auth:** Required (parent or villager)
 
 **Query Params:**
-- `speakerId` (required): Speaker ObjectId
+- `speakerId` (required): Speaker ID
 
 **Response:** `AacPhrase[]`
 
 **Status Codes:**
 - `200` — Success
-- `400` — Invalid ObjectId format
+- `400` — Invalid ID format
 - `401` — Unauthorized
 - `404` — Speaker not found
 - `500` — Internal server error
@@ -746,13 +719,13 @@ Invalid ObjectIds return `400 Bad Request`.
 **Auth:** Required (parent or villager)
 
 **Query Params:**
-- `speakerId` (required): Speaker ObjectId
+- `speakerId` (required): Speaker ID
 
 **Response:** `AacUserPreferences` or default object
 
 **Status Codes:**
 - `200` — Success
-- `400` — Invalid ObjectId format
+- `400` — Invalid ID format
 - `401` — Unauthorized
 - `404` — Speaker not found
 - `500` — Internal server error
@@ -844,7 +817,7 @@ Invalid ObjectIds return `400 Bad Request`.
 - `voiceName`: string, optional
 
 **Behavior:**
-- Uses MongoDB `findOneAndUpdate({ upsert: true })` on `speakerId`
+- Uses Postgres `ON CONFLICT DO UPDATE` on `speakerId`
 - Server sets `updatedAt` to current time; client value ignored
 
 ### GET /api/aac/symbols/search?q=<term>

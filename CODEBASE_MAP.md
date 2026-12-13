@@ -15,8 +15,8 @@
 | **[docs/04-api-routes.md](docs/04-api-routes.md)** | All API endpoints with full specifications |
 | **[docs/05-components.md](docs/05-components.md)** | React components and their behavior |
 | **[docs/06-hooks-and-state.md](docs/06-hooks-and-state.md)** | Custom hooks and state management |
-| **[docs/07-database.md](docs/07-database.md)** | MongoDB patterns and utilities |
-| **[docs/08-authentication.md](docs/08-authentication.md)** | Clerk auth and access control |
+| **[docs/07-database.md](docs/07-database.md)** | Postgres patterns and utilities |
+| **[docs/08-authentication.md](docs/08-authentication.md)** | Better Auth auth and access control |
 | **[docs/09-styling.md](docs/09-styling.md)** | Tailwind, CSS variables, Prettier, ESLint |
 | **[docs/10-utilities.md](docs/10-utilities.md)** | Helper functions and utilities |
 | **[docs/11-conventions-and-patterns.md](docs/11-conventions-and-patterns.md)** | Naming, imports, best practices, new resource guide |
@@ -29,16 +29,16 @@
 
 ### Tech Stack
 - **Frontend**: React 19, TypeScript, Tailwind CSS 4, UI SDK
-- **Backend**: Next.js 16 App Router, Clerk (auth)
-- **Database**: MongoDB (direct driver, no ORM)
+- **Backend**: Next.js 16 App Router, Better Auth (auth)
+- **Database**: Postgres via Drizzle
 - **State**: TanStack React Query, React Context
-- **Analytics**: PostHog
+- **Analytics**: Vercel Web Analytics and Speed Insights
 - **Form**: react-hook-form, zod
 
 ### Core Concepts
 - **Speaker** — Person with autism (user of the app)
-- **Parent** — Caregiver (owner/parent role in Clerk)
-- **Villager** — Read-only access user (shared speaker access)
+- **Parent** — Caregiver (owner/parent role in Better Auth)
+- **Villager** — Shared access user (shared speaker access)
 - **Resources** — Foods, places, activities, vocabulary, villagers (all scoped to a speaker)
 
 ---
@@ -53,7 +53,7 @@ Components (custom):  components/custom/      (GenericItemsPage, ItemComponent, 
 Components (UI):      components/ui/          (UI SDK wrappers)
 React Hooks:          hooks/                  (useSpeakerContext, useIsMobile, VBQueryClient)
 Type Definitions:     models/                 (Speaker, Food, Place, etc. — import from @/models)
-Server Utilities:     lib/                    (mongo-client, mongo-utils, utils, posthog)
+Server Utilities:     lib/                    (db, cards, speakers, auth, utils)
 Client Utilities:     utils/                  (speech.ts, imageUtils.ts, directions.ts)
 Configuration:        tsconfig.json, next.config.js, app/globals.css, middleware.ts
 ```
@@ -95,17 +95,14 @@ pnpm run prettify  # Format all files
 pnpm run start     # Start production server
 ```
 
-Run MongoDB index creation (after deploying new resources):
-```bash
-pnpm exec gulp create-indexes
-```
+Run `pnpm db:migrate` with the target database URL exported.
 
 ---
 
 ## Important Notes for Contributors
 
 ### Known Issues
-1. **Auth gaps** — `speakerAuthCheck()` is non-blocking; generic CRUD routes don't properly verify speaker ownership. See [docs/08-authentication.md](docs/08-authentication.md#auth-gaps).
+1. See [access rules](docs/08-authentication.md) before changing speaker or card routes.
 2. **Fire-and-forget mutations** — Most component mutations don't await API calls or handle errors. See [docs/06-hooks-and-state.md](docs/06-hooks-and-state.md#anti-patterns--quirks).
 3. **Debug artifacts** — `console.trace()` in speaker-selector.tsx, `console.log()` in items-list.tsx. Should be cleaned up.
 4. **Hardcoded URLs** — Production URL `https://vb.harryt.dev` hardcoded in sitemap.ts and speaker-selector.tsx.
@@ -128,7 +125,7 @@ See [docs/11-conventions-and-patterns.md](docs/11-conventions-and-patterns.md) f
 ```
 User Login
   ↓
-Clerk Authentication
+Better Auth Authentication
   ↓
 VBQueryClient Provider
   ├→ QueryClientProvider
@@ -140,8 +137,7 @@ Pages use useSpeakerContext()
   ├→ selectedSpeaker passed to API calls
   └→ GET /api/{resource}?speakerId={selectedSpeaker._id}
       ↓
-MongoDB (voicebridge-{NODE_ENV})
-  └→ Collections: speakers, foods, places, activities, villagers, vocabWords
+Postgres via Drizzle
 ```
 
 Full details: [docs/01-architecture.md](docs/01-architecture.md).
